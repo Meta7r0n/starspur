@@ -20,12 +20,54 @@ export class CollisionWorld {
     this.platforms = [];       // { object3D, halfExtents, prevPos, velocity, ground, wall }
     this.grapplePoints = [];   // THREE.Vector3-tagged anchors for the lariat
     this.hazards = [];         // { min, max, kind: 'lava'|'void'|'damage' }
-    this.interactables = [];
+    this.interactables = [];   // { position, radius, onActivate(source), tag }
+    this.damageables = [];     // { position, radius, onHit(damage, source), tag }
+    this.ricochetSurfaces = []; // static box colliders tagged as reflective
+    this.bootSlamTargets = []; // { position, radius, onSlam(playerPos) }
   }
 
-  addBox({ min, max, ground = true, wall = true, tag = null }) {
-    const c = { type: 'box', min: new THREE.Vector3().copy(min), max: new THREE.Vector3().copy(max), ground, wall, tag };
+  addBootSlamTarget(position, radius, onSlam) {
+    const t = { position, radius, onSlam };
+    this.bootSlamTargets.push(t);
+    return t;
+  }
+
+  triggerBootSlam(position, radius) {
+    for (const t of this.bootSlamTargets) {
+      if (position.distanceTo(t.position) <= radius + t.radius) t.onSlam(position);
+    }
+  }
+
+  addInteractable(position, radius, onActivate, tag = null) {
+    const i = { position, radius, onActivate, tag };
+    this.interactables.push(i);
+    return i;
+  }
+
+  addDamageable(position, radius, onHit, tag = null) {
+    const d = { position, radius, onHit, tag };
+    this.damageables.push(d);
+    return d;
+  }
+
+  removeDamageable(d) {
+    const i = this.damageables.indexOf(d);
+    if (i >= 0) this.damageables.splice(i, 1);
+  }
+
+  findNearestInteractable(position, maxDist) {
+    let best = null, bestDist = Infinity;
+    for (const it of this.interactables) {
+      const d = position.distanceTo(it.position);
+      if (d < maxDist + it.radius && d < bestDist) { best = it; bestDist = d; }
+    }
+    return best;
+  }
+
+  addBox({ min, max, ground = true, wall = true, tag = null, reflective = false }) {
+    const c = { type: 'box', min: new THREE.Vector3().copy(min), max: new THREE.Vector3().copy(max), ground, wall, tag, reflective };
     this.staticColliders.push(c);
+    if (reflective) this.ricochetSurfaces.push(c);
     return c;
   }
 
@@ -72,6 +114,9 @@ export class CollisionWorld {
     this.grapplePoints.length = 0;
     this.hazards.length = 0;
     this.interactables.length = 0;
+    this.damageables.length = 0;
+    this.ricochetSurfaces.length = 0;
+    this.bootSlamTargets.length = 0;
   }
 
   updatePlatforms(dt) {

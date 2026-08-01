@@ -66,13 +66,36 @@ the save file, per spec).
   mouse/gamepad-driven orbit, scroll-wheel zoom, a one-shot recenter (`Q`),
   and wall occlusion via AABB raycasting (fast pull-in, slow ease-out so it
   doesn't clip through geometry or fight the player).
-- **Milestone 4 (foundation) — Character.** Original procedural low-poly
+- **Milestone 4 — Character and Ability Kit.** Original procedural low-poly
   drifter (`src/player/PlayerModel.js`): wide-brimmed helmet, short poncho,
   utility belt, magnetic boots with a glowing stripe, holstered sidearm,
   coiled lariat — built entirely from grouped primitives, no imported rig.
   `PlayerAnimator` drives idle bob, run cycle, jump/fall pose, dodge lean,
-  and boot-slam wind-up/impact, all procedurally (sine/damp-based, no baked
-  clips).
+  grapple pose, and boot-slam wind-up/impact, all procedurally (sine/damp-
+  based, no baked clips). Full ability kit wired in `src/combat/`:
+  - `LariatSystem` — one context-sensitive action (aimed via camera forward,
+    cone-checked): pulls the player to a marked grapple anchor if one's in
+    range, otherwise activates a distant switch, otherwise lands a short melee
+    hit — with a brief visual rope-line effect and matching SFX per outcome.
+  - `RicochetSystem` — pooled energy-bolt projectiles that travel straight,
+    damage the first `damageable`/`interactable` they touch, and bounce off
+    any `staticCollider` box tagged `reflective` (true angle-of-incidence
+    reflection off the flat AABB face, so aiming a diagonal shot at a
+    reflective wall genuinely banks it sideways).
+  - `PlayerController` gained a `GRAPPLING` state: a direct pull-to-anchor
+    flight with a max duration/early-jump-cancel, releasing into an airborne
+    boost in the direction of travel (swing-and-release, not a permanent
+    lift).
+  - `src/world/Interactables.js` — reusable `Gate` (slides open on trigger,
+    collider tracks the mesh), `Switch` (lariat- or ricochet-activated
+    lever), `PressurePlate` (boot-slam-only trigger), `Crate` (breaks on
+    boot slam or enough damage), `PracticeDummy` (absorbs hits, flashes,
+    respawns) — all built on new `CollisionWorld` registries
+    (`damageables`, `interactables`, `bootSlamTargets`, `ricochetSurfaces`).
+  - The test range now has a small combat testbed: a practice dummy, a
+    reflective bank-shot wall, a switch-gated alcove containing a breakable
+    crate and a pressure plate (either one opens the gate), and two lariat
+    grapple posts (one easy, one spanning the void pit for real traversal).
 - Supporting systems: `AudioEngine`/`SFX` (Web Audio synthesis for jump,
   land, footstep, dodge, boot slam, lariat, ricochet, damage, pickups,
   doors, checkpoints — no sample files), `ParticleSystem` (custom
@@ -128,6 +151,17 @@ driving real keyboard/mouse input against the running game — see the
 "Bugs found and fixed" list above; nothing here is asserted without having
 actually reproduced it once and re-verified the fix.
 
+Note on the Milestone 4 test pass specifically: several early combat-test
+"failures" turned out to be bugs in the *test scripts*, not the game — the
+third-person camera's actual look direction is the negation of the
+yaw/pitch offset vector used to position it (it looks back at its pivot),
+and a couple of tests requested a boot slam after a wait long enough that
+the player had already soft-landed first. Both were root-caused with a
+small diagnostic script before touching any game code, confirmed by
+isolating the exact same action with corrected timing/direction, and only
+the test files were changed. Recorded here so the distinction between "test
+was wrong" and "game was wrong" stays auditable rather than asserted.
+
 ### Verified via automated browser testing
 
 - Run acceleration reaches target speed smoothly and decelerates fully to
@@ -151,6 +185,13 @@ actually reproduced it once and re-verified the fix.
   **not** persist; "Reset Save" clears `localStorage` correctly.
 - Window resize at several viewport sizes (1920×1080 down to 375×667)
   keeps the canvas and camera aspect correct with no console errors.
+- Lariat melee connects on the practice dummy and reduces its health;
+  ricochet bolt hits the dummy directly and separately confirmed bouncing
+  (`bounces > 0`) off the tagged reflective wall; lariat activates the
+  switch and the gate collider/mesh actually slides open; boot slam breaks
+  the crate; boot slam on the pressure plate opens the gate; firing the
+  lariat at an in-range, in-cone grapple point enters `GRAPPLING` state and
+  visibly displaces the player toward/past the anchor before releasing.
 - Zero console errors across every one of the above passes.
 
 ### Not yet implemented (honest gap list)
@@ -159,8 +200,6 @@ This is a large, multi-week-scope brief. What exists above is a genuinely
 solid, tested engine + movement + camera + character foundation. Not yet
 built:
 
-- Combat: lariat targeting/pull/grapple-swing, ricochet sidearm projectile +
-  bounce-off-marked-surfaces, hit reactions, stun states.
 - Enemy sandbox (Tumble Unit, Spur Walker, Claim Jumper, Lantern Eye,
   Coffin Frame, Contract Clerk) and their AI/telegraph/defeat/rebuild logic.
 - Last Chance Station hub, the three locked doors, NPC dialogue, level
@@ -180,12 +219,12 @@ built:
 
 ### Next task to resume on
 
-Start **Milestone 5 (Enemy Sandbox)** after finishing the combat half of
-Milestone 4 (lariat/ricochet/grapple against real targets) — build a small
-enemy test arena reusing `TestRange`'s pattern, implement `EnemyBase` plus
-the four simplest enemy classes, and verify patrol/detect/telegraph/damage/
-defeat behavior the same way this session verified movement: automated
-Playwright runs polling live engine state, not just visual inspection.
+Start **Milestone 5 (Enemy Sandbox)**: implement `EnemyBase` plus the four
+simplest enemy classes (Tumble Unit, Spur Walker, Claim Jumper, Lantern
+Eye), reusing the `damageables`/combat-feedback plumbing `PracticeDummy`
+already exercises. Verify patrol/detect/telegraph/damage/defeat behavior the
+same way this session verified movement and combat: automated Playwright
+runs polling live engine state, not just visual inspection.
 
 ## Architecture
 

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { makeMottleTexture, makeHazardStripeTexture } from '../utils/ProceduralTextures.js';
+import { Gate, Switch, PressurePlate, Crate, PracticeDummy } from './Interactables.js';
 
 function boxMesh(w, h, d, color, opts = {}) {
   const geo = new THREE.BoxGeometry(w, h, d);
@@ -15,9 +16,11 @@ function boxMesh(w, h, d, color, opts = {}) {
 // a narrow corridor for camera-collision testing, and a void pit for
 // respawn testing.
 export class TestRange {
-  constructor(scene, world) {
+  constructor(scene, world, sfx, particles) {
     this.scene = scene;
     this.world = world;
+    this.sfx = sfx;
+    this.sparkParticles = particles;
     this.group = new THREE.Group();
     this.group.name = 'TestRange';
     scene.add(this.group);
@@ -135,10 +138,38 @@ export class TestRange {
     stripe.position.set(0, 0.03, 24.7);
     this.group.add(stripe);
 
+    // ---- Grapple points (plasma lariat traversal) ----
+    this._addGrapplePost(new THREE.Vector3(4, 3.6, 10));
+    this._addGrapplePost(new THREE.Vector3(0, 7.2, 32));
+
+    // ---- Combat testbed: practice dummy, ricochet wall, switch+gate, crate, pressure plate ----
+    this.dummy = new PracticeDummy(this.scene, this.world, new THREE.Vector3(-20, 1.4, 4), { sfx: this.sfx, particles: this.sparkParticles });
+
+    const ricochetWall = boxMesh(0.6, 4, 8, 0x3a4a55, { metalness: 0.7, roughness: 0.25, emissive: 0x102028, emissiveIntensity: 0.3 });
+    ricochetWall.position.set(-26, 2, 6);
+    this.group.add(ricochetWall);
+    this.world.addBox({ min: new THREE.Vector3(-26.3, 0, 2), max: new THREE.Vector3(-25.7, 4, 10), reflective: true, tag: 'ricochet-test-wall' });
+
+    this.gate = new Gate(this.scene, this.world, { position: new THREE.Vector3(-20, 2.5, 13), size: new THREE.Vector3(4, 5, 0.6), openOffset: new THREE.Vector3(0, 5, 0) });
+    this.switch = new Switch(this.scene, this.world, new THREE.Vector3(-20, 1.2, 10.3), (isOpen) => { this.gate.setOpen(isOpen); this.sfx.door(); });
+    this._wall(-22.3, 0, 13, 0.4, 5, 6, 0x555a60);
+    this._wall(-17.7, 0, 13, 0.4, 5, 6, 0x555a60);
+
+    this.crate = new Crate(this.scene, this.world, new THREE.Vector3(-20, 0.55, 16), {
+      onBreak: (pos) => { this.sfx.robotDestroyed(); this.sparkParticles?.burst(pos, 20, { speed: 3.5, upBias: 2.5, life: 0.5, size: 0.4 }); },
+    });
+    this.plate = new PressurePlate(this.scene, this.world, new THREE.Vector3(-20, 0.06, 18.5), () => {
+      this.gate.setOpen(true);
+      this.sfx.checkpoint();
+    });
+
+    this.props = [this.gate, this.switch, this.plate, this.dummy];
+
     // Checkpoints
     this._addCheckpoint(new THREE.Vector3(0, 0.5, 6));
     this._addCheckpoint(new THREE.Vector3(10, 3.5, -8));
     this._addCheckpoint(new THREE.Vector3(-10, 6, 19));
+    this._addCheckpoint(new THREE.Vector3(-20, 0.5, 4));
 
     // Lighting
     const hemi = new THREE.HemisphereLight(0x8fb8d8, 0x3a2f22, 0.9);
@@ -167,6 +198,19 @@ export class TestRange {
     this.world.addBox({ min: new THREE.Vector3(x - w / 2, y, z - d / 2), max: new THREE.Vector3(x + w / 2, y + h, z + d / 2), ground: false });
   }
 
+  _addGrapplePost(pos) {
+    const post = new THREE.Group();
+    const pole = boxMesh(0.1, pos.y, 0.1, 0x2a2a2a, { metalness: 0.7, roughness: 0.35 });
+    pole.position.set(0, -pos.y / 2, 0);
+    post.add(pole);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.06, 6, 12), new THREE.MeshStandardMaterial({ color: 0xf4c430, emissive: 0xf4c430, emissiveIntensity: 0.9, flatShading: true }));
+    post.add(ring);
+    post.position.copy(pos);
+    this.group.add(post);
+    this.world.addGrapplePoint(pos, { tag: 'post' });
+    return post;
+  }
+
   _addCheckpoint(pos) {
     const flag = new THREE.Group();
     const pole = boxMesh(0.08, 2, 0.08, 0xdddddd, { metalness: 0.6, roughness: 0.3 });
@@ -190,6 +234,7 @@ export class TestRange {
       }
     }
     this.world.updatePlatforms(dt);
+    for (const p of this.props) p.update(dt);
   }
 
   dispose() {

@@ -16,6 +16,8 @@ import { PlayerAnimator } from '../player/PlayerAnimator.js';
 import { ParticleSystem } from '../core/ParticleSystem.js';
 import { makeDustParticleTexture, makeSparkTexture } from '../utils/ProceduralTextures.js';
 import { GameConfig } from '../data/GameConfig.js';
+import { LariatSystem } from '../combat/LariatSystem.js';
+import { RicochetSystem } from '../combat/RicochetSystem.js';
 
 export class Game {
   constructor() {
@@ -47,18 +49,23 @@ export class Game {
     this.sparkTex = makeSparkTexture();
     await nextFrame();
 
-    this.ui.setLoadingProgress(0.55, 'Building movement test range…');
-    this.sky = new ProceduralSky(this.engine.scene, { topColor: '#3f6ea0', bottomColor: '#f0c988', starIntensity: 0 });
-    this.range = new TestRange(this.engine.scene, this.world);
+    this.ui.setLoadingProgress(0.5, 'Wiring particle systems…');
+    this.dustParticles = new ParticleSystem(this.engine.scene, this.dustTex, { maxParticles: 260, size: 0.5, color: 0xd9c9a3 });
+    this.sparkParticles = new ParticleSystem(this.engine.scene, this.sparkTex, { maxParticles: 160, size: 0.35, color: 0xffd27a });
     await nextFrame();
 
-    this.ui.setLoadingProgress(0.75, 'Assembling the drifter…');
+    this.ui.setLoadingProgress(0.65, 'Building movement test range…');
+    this.sky = new ProceduralSky(this.engine.scene, { topColor: '#3f6ea0', bottomColor: '#f0c988', starIntensity: 0 });
+    this.range = new TestRange(this.engine.scene, this.world, this.sfx, this.sparkParticles);
+    await nextFrame();
+
+    this.ui.setLoadingProgress(0.85, 'Assembling the drifter…');
     this._setupPlayer();
     await nextFrame();
 
-    this.ui.setLoadingProgress(0.9, 'Wiring particle systems…');
-    this.dustParticles = new ParticleSystem(this.engine.scene, this.dustTex, { maxParticles: 260, size: 0.5, color: 0xd9c9a3 });
-    this.sparkParticles = new ParticleSystem(this.engine.scene, this.sparkTex, { maxParticles: 160, size: 0.35, color: 0xffd27a });
+    this.ui.setLoadingProgress(0.95, 'Loading combat systems…');
+    this.lariat = new LariatSystem(this.world, this.player, this.engine.camera, this.sfx, this.sparkParticles, this.animator, this.engine.scene);
+    this.ricochet = new RicochetSystem(this.world, this.player, this.engine.camera, this.sfx, this.sparkParticles, this.engine.scene);
     await nextFrame();
 
     this.ui.setLoadingProgress(1, 'Ready.');
@@ -95,6 +102,7 @@ export class Game {
       this.orbitCam.addShake(0.55);
       this.sparkParticles?.burst(pos, 26, { speed: 5, upBias: 3, life: 0.5, size: 0.4 });
       this.dustParticles?.burst(pos, 30, { speed: 4, upBias: 1.5, life: 0.7, size: 0.6 });
+      this.world.triggerBootSlam(pos, radius);
     };
     this.player.onDamaged = () => { this.sfx.playerDamage(); this.orbitCam.addShake(0.4); };
     this.player.onRespawn = () => { this.ui.showMessage('Respawned at checkpoint'); };
@@ -201,6 +209,8 @@ export class Game {
       this._frameJumpPressed = this.input.justPressed('jump');
       this._frameDodgePressed = this.input.justPressed('dodge');
       this._frameBootSlamPressed = this.input.justPressed('bootSlam');
+      this._frameLariatPressed = this.input.justPressed('lariat');
+      this._frameSidearmPressed = this.input.justPressed('sidearm');
     });
 
     this.engine.onFixedUpdate((dt) => {
@@ -213,10 +223,19 @@ export class Game {
         dodgePressed: this._frameDodgePressed,
         bootSlamPressed: this._frameBootSlamPressed,
       };
+      const lariatPressed = this._frameLariatPressed;
+      const sidearmPressed = this._frameSidearmPressed;
       this._frameJumpPressed = false;
       this._frameDodgePressed = false;
       this._frameBootSlamPressed = false;
+      this._frameLariatPressed = false;
+      this._frameSidearmPressed = false;
+
       this.player.fixedUpdate(dt, snapshot, this.cameraYaw);
+      if (lariatPressed) this.lariat.fire();
+      if (sidearmPressed) this.ricochet.fire();
+      this.lariat.update(dt);
+      this.ricochet.update(dt);
       this.range.update(dt, this.elapsed);
 
       // Track nearest passed checkpoint for respawn + debug teleport.
@@ -265,6 +284,9 @@ export class Game {
       `checkpoint idx: ${p.checkpointIndex}`,
       `--- camera ---`,
       `yaw: ${this.orbitCam.yaw.toFixed(2)} pitch: ${this.orbitCam.pitch.toFixed(2)} dist: ${this.orbitCam.currentDistance.toFixed(2)}`,
+      `--- combat ---`,
+      `lariat cooldown: ${this.lariat.cooldown.toFixed(2)}  ricochet cooldown: ${this.ricochet.cooldown.toFixed(2)}  bolts: ${this.ricochet.bolts.length}`,
+      `dummy hp: ${this.range.dummy.health}/${this.range.dummy.maxHealth}  gate open: ${this.range.gate.open}  switch: ${this.range.switch.activated}  crate alive: ${this.range.crate.alive}`,
       `--- debug cheats (F1 active) ---`,
       `T: teleport to checkpoint   I: toggle invulnerable (${p.debugInvulnerable})   L: refill (session only)`,
     ]);

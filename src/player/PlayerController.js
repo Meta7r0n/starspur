@@ -41,6 +41,10 @@ export const PlayerTuning = {
   slideAccel: 14,
   knockbackDrag: 6,
   voidY: -40,
+  grapplePullSpeed: 17,
+  grappleReleaseDist: 1.6,
+  grappleMaxDuration: 1.6,
+  grappleReleaseBoost: 1.15,
 };
 
 export class PlayerController {
@@ -89,6 +93,7 @@ export class PlayerController {
     this.dead = false;
 
     this.onLand = null;
+    this.onGrappleStart = null;
     this.onJump = null;
     this.onBootSlamImpact = null;
     this.onDodgeStart = null;
@@ -144,6 +149,29 @@ export class PlayerController {
   requestDodge() { this._dodgeRequested = true; }
   requestBootSlam() { this._bootSlamRequested = true; }
 
+  startGrapple(anchorPosition) {
+    this.state = PlayerState.GRAPPLING;
+    this.grappleAnchor = anchorPosition.clone();
+    this.grappleTimer = 0;
+    this.grounded = false;
+    this.currentPlatform = null;
+    if (this.onGrappleStart) this.onGrappleStart(anchorPosition);
+  }
+
+  _releaseGrapple(boost = true) {
+    if (boost) {
+      const dir = this.velocity.clone();
+      if (dir.lengthSq() > 0.01) {
+        dir.normalize();
+        const speed = this.velocity.length() * this.t.grappleReleaseBoost;
+        this.velocity.copy(dir).multiplyScalar(speed);
+      }
+      this.velocity.y = Math.max(this.velocity.y, 2.5);
+    }
+    this.state = PlayerState.AIRBORNE;
+    this.grappleAnchor = null;
+  }
+
   fixedUpdate(dt, input, cameraYaw) {
     const t = this.t;
     this.landedThisFrame = false;
@@ -178,10 +206,11 @@ export class PlayerController {
       case PlayerState.DODGING: this._updateDodge(dt); break;
       case PlayerState.BOOT_SLAM: this._updateBootSlam(dt, input, cameraYaw); break;
       case PlayerState.STUNNED: this._updateStunned(dt); break;
+      case PlayerState.GRAPPLING: this._updateGrapple(dt); break;
       default: this._updateNormal(dt, input, cameraYaw); break;
     }
 
-    this._integrateAndCollide(dt);
+    if (this.state !== PlayerState.GRAPPLING) this._integrateAndCollide(dt);
     this._updateFacing(dt, input, cameraYaw);
 
     if (this.position.y < t.voidY) {
@@ -331,6 +360,25 @@ export class PlayerController {
         this.state = PlayerState.GROUNDED;
       }
     }
+  }
+
+  _updateGrapple(dt) {
+    const t = this.t;
+    this.grappleTimer += dt;
+    const toAnchor = this.grappleAnchor.clone().sub(this.position);
+    const dist = toAnchor.length();
+
+    if (dist < t.grappleReleaseDist || this.grappleTimer > t.grappleMaxDuration || this._dodgeRequested || this.jumpBufferTimer > 0) {
+      this.jumpBufferTimer = 0;
+      this._dodgeRequested = false;
+      this._releaseGrapple(true);
+      return;
+    }
+
+    const dir = toAnchor.multiplyScalar(1 / Math.max(0.0001, dist));
+    this.velocity.copy(dir).multiplyScalar(t.grapplePullSpeed);
+    this.position.addScaledVector(this.velocity, dt);
+    this.world.resolveHorizontal(this.position, t.radius, this.position.y + 0.1, this.position.y + t.height - 0.1);
   }
 
   _updateStunned(dt) {

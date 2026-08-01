@@ -47,6 +47,8 @@ export class PlayerAnimator {
       this._poseDodge(dt);
     } else if (controller.state === PlayerState.BOOT_SLAM) {
       this._poseBootSlam(controller);
+    } else if (controller.state === PlayerState.GRAPPLING) {
+      this._poseGrapple(dt);
     } else if (!controller.grounded) {
       this._poseAirborne(controller);
     } else {
@@ -94,6 +96,15 @@ export class PlayerAnimator {
     m.legR.rotation.x = damp(m.legR.rotation.x, 0.3, 20, dt);
     m.armL.rotation.x = damp(m.armL.rotation.x, -0.6, 20, dt);
     m.armR.rotation.x = damp(m.armR.rotation.x, -0.6, 20, dt);
+  }
+
+  _poseGrapple(dt) {
+    const m = this.model;
+    m.armL.rotation.x = damp(m.armL.rotation.x, -2.6, 20, dt);
+    m.armR.rotation.x = damp(m.armR.rotation.x, -0.6, 20, dt);
+    m.legL.rotation.x = damp(m.legL.rotation.x, -0.3, 12, dt);
+    m.legR.rotation.x = damp(m.legR.rotation.x, 0.3, 12, dt);
+    m.hips.rotation.x = damp(m.hips.rotation.x, -0.15, 12, dt);
   }
 
   _poseBootSlam(controller) {
