@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { makeMottleTexture, makeHazardStripeTexture } from '../utils/ProceduralTextures.js';
 import { Gate, Switch, PressurePlate, Crate, PracticeDummy } from './Interactables.js';
+import { EnemyManager } from '../entities/EnemyManager.js';
+import { TumbleUnit } from '../entities/TumbleUnit.js';
+import { SpurWalker } from '../entities/SpurWalker.js';
+import { ClaimJumper } from '../entities/ClaimJumper.js';
+import { LanternEye } from '../entities/LanternEye.js';
 
 function boxMesh(w, h, d, color, opts = {}) {
   const geo = new THREE.BoxGeometry(w, h, d);
@@ -165,6 +170,15 @@ export class TestRange {
 
     this.props = [this.gate, this.switch, this.plate, this.dummy];
 
+    // ---- Enemy sandbox: one of each of the four simplest enemy classes ----
+    this.enemyManager = new EnemyManager(this.scene, this.world, this.sfx, this.sparkParticles);
+    this.enemyManager.add(new TumbleUnit(this.world, this.scene, [
+      new THREE.Vector3(16, 0, 8), new THREE.Vector3(24, 0, 8),
+    ]));
+    this.enemyManager.add(new SpurWalker(this.world, this.scene, new THREE.Vector3(20, 0, 15)));
+    this.enemyManager.add(new ClaimJumper(this.world, this.scene, new THREE.Vector3(16, 0, 20)));
+    this.enemyManager.add(new LanternEye(this.world, this.scene, new THREE.Vector3(25, 0, 19)));
+
     // Checkpoints
     this._addCheckpoint(new THREE.Vector3(0, 0.5, 6));
     this._addCheckpoint(new THREE.Vector3(10, 3.5, -8));
@@ -225,7 +239,7 @@ export class TestRange {
     this.checkpoints.push({ position: pos.clone(), mesh: flag, id: `cp-${this.checkpoints.length}` });
   }
 
-  update(dt, elapsed) {
+  update(dt, elapsed, player) {
     for (const mv of this.movers) {
       if (mv.kind === 'shuttle') {
         mv.mesh.position.x = mv.origin.x + Math.sin(elapsed * mv.speed) * mv.range;
@@ -235,6 +249,7 @@ export class TestRange {
     }
     this.world.updatePlatforms(dt);
     for (const p of this.props) p.update(dt);
+    if (player) this.enemyManager.update(dt, player);
   }
 
   dispose() {

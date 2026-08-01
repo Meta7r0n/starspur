@@ -11,6 +11,27 @@ function boxHasXZOverlap(box, x, z, pad = 0) {
   return x >= box.min.x - pad && x <= box.max.x + pad && z >= box.min.z - pad && z <= box.max.z + pad;
 }
 
+// Slab-method ray-vs-AABB intersection; returns the entry distance along
+// `dir` or Infinity if the ray misses. Shared by camera occlusion and enemy
+// line-of-sight checks.
+function rayBoxDistance(origin, dir, min, max) {
+  let tmin = 0, tmax = Infinity;
+  for (const axis of ['x', 'y', 'z']) {
+    const o = origin[axis], d = dir[axis];
+    if (Math.abs(d) < 1e-9) {
+      if (o < min[axis] || o > max[axis]) return Infinity;
+    } else {
+      let t1 = (min[axis] - o) / d;
+      let t2 = (max[axis] - o) / d;
+      if (t1 > t2) [t1, t2] = [t2, t1];
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) return Infinity;
+    }
+  }
+  return tmin >= 0 ? tmin : Infinity;
+}
+
 // A minimal, purpose-built collision system for a stylized platformer: no
 // external physics engine, just box/ramp ground probing + cylinder-vs-box
 // wall resolution, tuned for readable, non-jittery platforming.
@@ -53,6 +74,11 @@ export class CollisionWorld {
   removeDamageable(d) {
     const i = this.damageables.indexOf(d);
     if (i >= 0) this.damageables.splice(i, 1);
+  }
+
+  removeInteractable(it) {
+    const i = this.interactables.indexOf(it);
+    if (i >= 0) this.interactables.splice(i, 1);
   }
 
   findNearestInteractable(position, maxDist) {
@@ -244,6 +270,21 @@ export class CollisionWorld {
           position.z >= h.min.z && position.z <= h.max.z) return h.kind;
     }
     return null;
+  }
+
+  // True if nothing solid (a wall box) sits between the two points - used so
+  // enemies can't detect/attack the player through walls.
+  hasLineOfSight(from, to) {
+    const dir = new THREE.Vector3().subVectors(to, from);
+    const dist = dir.length();
+    if (dist < 1e-4) return true;
+    dir.multiplyScalar(1 / dist);
+    for (const c of this.staticColliders) {
+      if (c.type !== 'box' || !c.wall) continue;
+      const hitT = rayBoxDistance(from, dir, c.min, c.max);
+      if (hitT < dist - 0.05) return false;
+    }
+    return true;
   }
 }
 

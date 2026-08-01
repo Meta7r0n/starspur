@@ -96,6 +96,35 @@ the save file, per spec).
     reflective bank-shot wall, a switch-gated alcove containing a breakable
     crate and a pressure plate (either one opens the gate), and two lariat
     grapple posts (one easy, one spanning the void pit for real traversal).
+- **Milestone 5 — Enemy Sandbox.** `src/entities/EnemyBase.js` is the shared
+  skeleton every robot uses: data-driven `stats` objects, a small state
+  machine (`patrol -> alert -> telegraph -> attack`, with `stunned`/
+  `defeated` as interrupts), wall-aware line-of-sight (`CollisionWorld.
+  hasLineOfSight`, reusing the same ray-vs-AABB math as camera occlusion —
+  enemies genuinely cannot detect or attack through a wall), and grounded
+  movement built on the same `resolveHorizontal`/`queryGround` primitives
+  the player uses. Four original enemy classes, each with a distinct
+  silhouette and a distinct twist on the base kit:
+  - `TumbleUnit` — small rolling sphere, patrols a waypoint loop, extends
+    hidden legs and flashes before a short lunge attack.
+  - `SpurWalker` — two-legged sentry; telegraphs (pulsing chest light) then
+    executes a short straight-line charge. Dodging (i-frames active) inside
+    the charge stuns it instead of taking damage.
+  - `ClaimJumper` — burrows and tunnels toward the player, leaving a dust
+    trail; while buried it's registered as an `interactable`, not a
+    `damageable`, so it can't be shot or meleed — only the lariat's pull
+    (or getting close enough) forces it to emerge, after which it fights
+    like a normal melee attacker on a timer before re-burrowing.
+  - `LanternEye` — hovers over a fixed anchor, fires slow energy bolts when
+    it has line of sight; a lariat hit (as opposed to ricochet/melee) skips
+    normal hit-stun and instead yanks it to the ground for a much longer
+    stun, per the "pull enemies down" ability description.
+  - `EnemyManager` owns the active list, wires shared SFX/particle callbacks
+    once per enemy, and defers removal one frame after defeat so death FX
+    have already fired. The test range spawns one of each class in an open
+    area; debug cheats `O` (spawn a `TumbleUnit` near the player) and `P`
+    (defeat every living enemy within 15 units) are wired and, like the
+    other debug cheats, never touch persisted save data.
 - Supporting systems: `AudioEngine`/`SFX` (Web Audio synthesis for jump,
   land, footstep, dodge, boot slam, lariat, ricochet, damage, pickups,
   doors, checkpoints — no sample files), `ParticleSystem` (custom
@@ -144,8 +173,18 @@ headless Chromium instance (Playwright), reading live engine state via
    real math bug in a piece of shared angle-wrap logic. Fixed by factoring a
    correct `angleDelta()` helper into `MathUtils.js` and using it both in
    `dampAngle` and the convergence check.
+5. **`ClaimJumper` re-buried immediately after recovering from a hit-stun.**
+   `EnemyBase`'s generic hit-stun countdown and `ClaimJumper`'s own
+   "how long to stay surfaced" countdown both used the same `stateTimer`
+   field. Taking non-lethal damage while surfaced would zero that field for
+   the stun; the moment the stun ended and state flipped back to `alert`,
+   `ClaimJumper`'s own logic read the now-drained timer as "surface time is
+   up" and re-buried on the very next frame instead of continuing to fight
+   for its intended duration. Fixed by giving it a separate `surfaceTimer`
+   field, caught by a diagnostic script logging `state`/`burrowed` every
+   frame around a lariat hit rather than assumed from the source.
 
-All four were caught by writing targeted Playwright scripts that poll
+All five were caught by writing targeted Playwright scripts that poll
 `window.__STARSPUR__`'s live state (position/velocity/state/camera) while
 driving real keyboard/mouse input against the running game — see the
 "Bugs found and fixed" list above; nothing here is asserted without having
@@ -192,7 +231,27 @@ was wrong" and "game was wrong" stays auditable rather than asserted.
   the crate; boot slam on the pressure plate opens the gate; firing the
   lariat at an in-range, in-cone grapple point enters `GRAPPLING` state and
   visibly displaces the player toward/past the anchor before releasing.
+- All 4 enemy classes spawn with distinct tags; `TumbleUnit` visibly
+  patrols; `ClaimJumper` stays a non-damageable `interactable` while buried
+  and reliably emerges from a lariat pull specifically (not just proximity);
+  `TumbleUnit` reaches `telegraph` state and lands contact damage on the
+  player; a re-aimed (tracking the enemy's live position each shot, the way
+  a real player would) ricochet volley kills a `TumbleUnit` in the expected
+  2 hits (12 dmg × 2 = 24 = its max health); debug `O`/`P` cheats spawn and
+  mass-defeat enemies correctly; 44 simultaneous enemies (4 scripted + 40
+  debug-spawned) produce zero console errors, draw calls/triangles scale
+  linearly with count (no leak signature), and mass-defeat cleanup leaves 0
+  alive with no dangling references.
 - Zero console errors across every one of the above passes.
+
+Note on enemy-test aiming: an initial ricochet-vs-enemy test fired repeatedly
+from one fixed aim direction and reported the enemy "surviving" 8 shots that
+should have been lethal in 2. Freezing the enemy's `update()` and firing once
+confirmed the damage pipeline lands correctly and instantly - the original
+failures were the enemy legitimately walking out of a stale aim line between
+shots (it chases/patrols), which is expected shooter behavior, not a defect.
+Rewriting the test to re-aim at the enemy's current position before each shot
+(as a player naturally would) fixed it in 2-3 shots consistently.
 
 ### Not yet implemented (honest gap list)
 
@@ -200,8 +259,11 @@ This is a large, multi-week-scope brief. What exists above is a genuinely
 solid, tested engine + movement + camera + character foundation. Not yet
 built:
 
-- Enemy sandbox (Tumble Unit, Spur Walker, Claim Jumper, Lantern Eye,
-  Coffin Frame, Contract Clerk) and their AI/telegraph/defeat/rebuild logic.
+- The two more elaborate enemy classes from the brief, Coffin Frame
+  (collapsible construction robot that attempts to rebuild itself) and
+  Contract Clerk (holographic-barrier support unit) — the four simplest
+  classes are done; these two are meaningfully more complex state machines
+  and were left for when a real level needs them.
 - Last Chance Station hub, the three locked doors, NPC dialogue, level
   launch/return flow.
 - All ten campaign levels, the three regional minibosses, and the VEX-9
@@ -217,14 +279,29 @@ built:
   mapping but not yet verified with physical hardware (no gamepad available
   in this environment).
 
+### A note on pushing to GitHub
+
+This session's git credentials (both the raw git proxy and the GitHub App
+integration) got an explicit permission denial trying to push to this repo
+("Permission to meta7r0n/starspur.git denied to Meta7r0n" / "403 Resource
+not accessible by integration") — confirmed with direct proxy probes, not
+assumed. All work is committed locally on `claude/starspur-3d-platformer-
+o6j30x`; nothing is lost, but someone with repo admin access needs to check
+collaborator/App write permissions before this branch can reach GitHub.
+
 ### Next task to resume on
 
-Start **Milestone 5 (Enemy Sandbox)**: implement `EnemyBase` plus the four
-simplest enemy classes (Tumble Unit, Spur Walker, Claim Jumper, Lantern
-Eye), reusing the `damageables`/combat-feedback plumbing `PracticeDummy`
-already exercises. Verify patrol/detect/telegraph/damage/defeat behavior the
-same way this session verified movement and combat: automated Playwright
-runs polling live engine state, not just visual inspection.
+Start **Milestone 6 (Hub and Progression)**: build Last Chance Station (the
+compact hub world from the brief — landing area, saloon, repair shop,
+jailhouse, observatory, three locked doors), wire it to `SaveManager` (which
+already has the versioned schema, badge/relic/door-unlock methods, and
+migration chain from Milestone 1 — nothing new needed there), add NPC
+dialogue, and a level-launch/return flow. `TestRange` currently doubles as
+the only "level"; the hub should become the real entry point with
+`TestRange` accessible as a level launched from it (or kept as a standalone
+debug destination). Verify the same way every prior milestone was verified:
+automated Playwright runs against live engine state, not visual inspection
+alone.
 
 ## Architecture
 

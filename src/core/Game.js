@@ -18,6 +18,7 @@ import { makeDustParticleTexture, makeSparkTexture } from '../utils/ProceduralTe
 import { GameConfig } from '../data/GameConfig.js';
 import { LariatSystem } from '../combat/LariatSystem.js';
 import { RicochetSystem } from '../combat/RicochetSystem.js';
+import { TumbleUnit } from '../entities/TumbleUnit.js';
 
 export class Game {
   constructor() {
@@ -153,6 +154,20 @@ export class Game {
       this.player.energy = this.player.maxEnergy;
       console.log('[DEBUG] Granted test resources (session-only, not saved).');
     }
+    if (code === 'KeyO') {
+      const ahead = this.player.position.clone();
+      ahead.x += Math.sin(this.player.facingYaw) * 3;
+      ahead.z += Math.cos(this.player.facingYaw) * 3;
+      this.range.enemyManager.add(new TumbleUnit(this.world, this.engine.scene, [ahead.clone(), ahead.clone().add(new THREE.Vector3(3, 0, 0))]));
+      console.log('[DEBUG] Spawned a TumbleUnit near the player (session-only).');
+    }
+    if (code === 'KeyP') {
+      let cleared = 0;
+      for (const e of this.range.enemyManager.enemies) {
+        if (e.alive && e.position.distanceTo(this.player.position) < 15) { e.defeat(); cleared++; }
+      }
+      console.log(`[DEBUG] Cleared ${cleared} nearby enemies.`);
+    }
   }
 
   _bindPauseMenu() {
@@ -236,7 +251,7 @@ export class Game {
       if (sidearmPressed) this.ricochet.fire();
       this.lariat.update(dt);
       this.ricochet.update(dt);
-      this.range.update(dt, this.elapsed);
+      this.range.update(dt, this.elapsed, this.player);
 
       // Track nearest passed checkpoint for respawn + debug teleport.
       for (let i = 0; i < this.range.checkpoints.length; i++) {
@@ -287,8 +302,11 @@ export class Game {
       `--- combat ---`,
       `lariat cooldown: ${this.lariat.cooldown.toFixed(2)}  ricochet cooldown: ${this.ricochet.cooldown.toFixed(2)}  bolts: ${this.ricochet.bolts.length}`,
       `dummy hp: ${this.range.dummy.health}/${this.range.dummy.maxHealth}  gate open: ${this.range.gate.open}  switch: ${this.range.switch.activated}  crate alive: ${this.range.crate.alive}`,
+      `--- enemies (${this.range.enemyManager.count}) ---`,
+      ...this.range.enemyManager.debugLines(),
       `--- debug cheats (F1 active) ---`,
       `T: teleport to checkpoint   I: toggle invulnerable (${p.debugInvulnerable})   L: refill (session only)`,
+      `O: spawn enemy near player   P: clear enemies within 15u (session only)`,
     ]);
   }
 
