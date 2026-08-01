@@ -1,0 +1,205 @@
+import * as THREE from 'three';
+
+const GROUND_PROBE_SAMPLES = [
+  [0, 0],
+  [0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7],
+];
+
+const MAX_WALKABLE_ANGLE_DEG = 48;
+
+function boxHasXZOverlap(box, x, z, pad = 0) {
+  return x >= box.min.x - pad && x <= box.max.x + pad && z >= box.min.z - pad && z <= box.max.z + pad;
+}
+
+// A minimal, purpose-built collision system for a stylized platformer: no
+// external physics engine, just box/ramp ground probing + cylinder-vs-box
+// wall resolution, tuned for readable, non-jittery platforming.
+export class CollisionWorld {
+  constructor() {
+    this.staticColliders = []; // { type:'box'|'ramp', min, max, ground, wall, tag, walkable, normal, angleDeg }
+    this.platforms = [];       // { object3D, halfExtents, prevPos, velocity, ground, wall }
+    this.grapplePoints = [];   // THREE.Vector3-tagged anchors for the lariat
+    this.hazards = [];         // { min, max, kind: 'lava'|'void'|'damage' }
+    this.interactables = [];
+  }
+
+  addBox({ min, max, ground = true, wall = true, tag = null }) {
+    const c = { type: 'box', min: new THREE.Vector3().copy(min), max: new THREE.Vector3().copy(max), ground, wall, tag };
+    this.staticColliders.push(c);
+    return c;
+  }
+
+  // Sloped top surface across a box footprint. axis 'x' or 'z' selects the
+  // direction height changes along; height goes from lowY (at axis-min edge)
+  // to highY (at axis-max edge).
+  addRamp({ min, max, axis = 'z', lowY, highY, wall = false, tag = null }) {
+    const run = axis === 'z' ? (max.z - min.z) : (max.x - min.x);
+    const rise = highY - lowY;
+    const angleDeg = THREE.MathUtils.radToDeg(Math.atan2(Math.abs(rise), Math.max(0.001, run)));
+    const walkable = angleDeg <= MAX_WALKABLE_ANGLE_DEG;
+    const c = {
+      type: 'ramp', min: new THREE.Vector3().copy(min), max: new THREE.Vector3().copy(max),
+      axis, lowY, highY, ground: true, wall, tag, walkable, angleDeg,
+    };
+    this.staticColliders.push(c);
+    return c;
+  }
+
+  addPlatform(object3D, halfExtents, { ground = true, wall = false } = {}) {
+    const p = {
+      object3D, halfExtents: new THREE.Vector3().copy(halfExtents),
+      prevPos: object3D.position.clone(), velocity: new THREE.Vector3(), ground, wall,
+    };
+    this.platforms.push(p);
+    return p;
+  }
+
+  addGrapplePoint(position, { tag = null, radius = 9 } = {}) {
+    const g = { position: position.clone(), tag, radius };
+    this.grapplePoints.push(g);
+    return g;
+  }
+
+  addHazard(min, max, kind = 'void') {
+    const h = { min: new THREE.Vector3().copy(min), max: new THREE.Vector3().copy(max), kind };
+    this.hazards.push(h);
+    return h;
+  }
+
+  clear() {
+    this.staticColliders.length = 0;
+    this.platforms.length = 0;
+    this.grapplePoints.length = 0;
+    this.hazards.length = 0;
+    this.interactables.length = 0;
+  }
+
+  updatePlatforms(dt) {
+    for (const p of this.platforms) {
+      const cur = p.object3D.position;
+      if (dt > 0) {
+        p.velocity.subVectors(cur, p.prevPos).multiplyScalar(1 / dt);
+      }
+      p.prevPos.copy(cur);
+    }
+  }
+
+  _platformBox(p) {
+    const pos = p.object3D.position;
+    return {
+      min: new THREE.Vector3(pos.x - p.halfExtents.x, pos.y - p.halfExtents.y, pos.z - p.halfExtents.z),
+      max: new THREE.Vector3(pos.x + p.halfExtents.x, pos.y + p.halfExtents.y, pos.z + p.halfExtents.z),
+    };
+  }
+
+  rampHeightAt(ramp, x, z) {
+    const t = ramp.axis === 'z'
+      ? THREE.MathUtils.clamp((z - ramp.min.z) / Math.max(0.0001, ramp.max.z - ramp.min.z), 0, 1)
+      : THREE.MathUtils.clamp((x - ramp.min.x) / Math.max(0.0001, ramp.max.x - ramp.min.x), 0, 1);
+    return THREE.MathUtils.lerp(ramp.lowY, ramp.highY, t);
+  }
+
+  rampDownhill(ramp) {
+    const dir = new THREE.Vector3();
+    const downSign = ramp.highY > ramp.lowY ? -1 : 1;
+    if (ramp.axis === 'z') dir.set(0, 0, downSign); else dir.set(downSign, 0, 0);
+    return dir;
+  }
+
+  // Samples several points around the player's footprint and returns the
+  // best ground candidate: { height, normal, platform, walkable, angleDeg, ramp }
+  queryGround(centerX, centerZ, radius, referenceY) {
+    let best = null;
+    const consider = (height, normal, platform, walkable, angleDeg, ramp) => {
+      if (height > referenceY + 2.5) return; // ignore ground far above us (e.g. overhangs)
+      if (!best || height > best.height) best = { height, normal, platform, walkable, angleDeg, ramp };
+    };
+
+    for (const [ox, oz] of GROUND_PROBE_SAMPLES) {
+      const x = centerX + ox * radius;
+      const z = centerZ + oz * radius;
+      for (const c of this.staticColliders) {
+        if (!c.ground) continue;
+        if (c.type === 'box') {
+          if (boxHasXZOverlap(c, x, z)) consider(c.max.y, new THREE.Vector3(0, 1, 0), null, true, 0, null);
+        } else if (c.type === 'ramp') {
+          if (boxHasXZOverlap(c, x, z)) {
+            const h = this.rampHeightAt(c, x, z);
+            consider(h, new THREE.Vector3(0, 1, 0), null, c.walkable, c.angleDeg, c);
+          }
+        }
+      }
+      for (const p of this.platforms) {
+        if (!p.ground) continue;
+        const box = this._platformBox(p);
+        if (boxHasXZOverlap(box, x, z)) consider(box.max.y, new THREE.Vector3(0, 1, 0), p, true, 0, null);
+      }
+    }
+    return best;
+  }
+
+  // Cylinder-vs-box wall resolution. Mutates and returns the corrected position.
+  resolveHorizontal(position, radius, bottomY, topY, maxIterations = 3) {
+    let collided = false;
+    for (let iter = 0; iter < maxIterations; iter++) {
+      let pushed = false;
+      const tryResolve = (box) => {
+        if (topY < box.min.y || bottomY > box.max.y) return;
+        const closestX = THREE.MathUtils.clamp(position.x, box.min.x, box.max.x);
+        const closestZ = THREE.MathUtils.clamp(position.z, box.min.z, box.max.z);
+        const dx = position.x - closestX;
+        const dz = position.z - closestZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq >= radius * radius) return;
+        const dist = Math.sqrt(distSq);
+        let nx, nz;
+        if (dist < 1e-5) {
+          // Center is inside the box footprint; push out along the shallowest axis.
+          const penLeft = position.x - box.min.x, penRight = box.max.x - position.x;
+          const penNear = position.z - box.min.z, penFar = box.max.z - position.z;
+          const minX = Math.min(penLeft, penRight);
+          const minZ = Math.min(penNear, penFar);
+          if (minX < minZ) { nx = penLeft < penRight ? -1 : 1; nz = 0; } else { nx = 0; nz = penNear < penFar ? -1 : 1; }
+          position.x += nx * (radius + 0.01);
+          position.z += nz * (radius + 0.01);
+        } else {
+          nx = dx / dist; nz = dz / dist;
+          const push = radius - dist;
+          position.x += nx * push;
+          position.z += nz * push;
+        }
+        collided = true;
+        pushed = true;
+      };
+
+      for (const c of this.staticColliders) {
+        if (c.wall && c.type === 'box') tryResolve(c);
+      }
+      for (const p of this.platforms) {
+        if (p.wall) tryResolve(this._platformBox(p));
+      }
+      if (!pushed) break;
+    }
+    return collided;
+  }
+
+  findNearestGrapplePoint(position, maxDist) {
+    let best = null, bestDist = Infinity;
+    for (const g of this.grapplePoints) {
+      const d = position.distanceTo(g.position);
+      if (d < maxDist && d < bestDist) { best = g; bestDist = d; }
+    }
+    return best;
+  }
+
+  isInHazard(position) {
+    for (const h of this.hazards) {
+      if (position.x >= h.min.x && position.x <= h.max.x &&
+          position.y >= h.min.y && position.y <= h.max.y &&
+          position.z >= h.min.z && position.z <= h.max.z) return h.kind;
+    }
+    return null;
+  }
+}
+
+export const MAX_WALKABLE_ANGLE = MAX_WALKABLE_ANGLE_DEG;

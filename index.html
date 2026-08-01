@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>STARSPUR</title>
+<meta name="description" content="STARSPUR - an original low-poly 3D platforming adventure across a space-western frontier." />
+<link rel="icon" href="data:," />
+<link rel="stylesheet" href="./styles.css" />
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/three.module.js"
+  }
+}
+</script>
+</head>
+<body>
+
+  <div id="loading-screen">
+    <div class="loading-inner">
+      <div class="loading-logo">STARSPUR</div>
+      <div class="loading-sub">a space-western frontier adventure</div>
+      <div class="loading-bar-track">
+        <div id="loading-bar-fill" class="loading-bar-fill"></div>
+      </div>
+      <div id="loading-status" class="loading-status">Booting engine&hellip;</div>
+      <div class="loading-hint">This is a prototype build. All art and audio are generated in-engine.</div>
+    </div>
+  </div>
+
+  <div id="start-overlay" class="hidden">
+    <div class="start-inner">
+      <div class="start-logo">STARSPUR</div>
+      <div class="start-sub">a space-western frontier adventure &mdash; prototype build</div>
+      <button id="start-button" class="start-button">Click / Tap to Begin</button>
+      <div class="start-hint">Audio requires a user interaction to start in your browser.</div>
+    </div>
+  </div>
+
+  <canvas id="game-canvas"></canvas>
+
+  <div id="hud" class="hidden">
+    <div id="hud-topleft" class="hud-panel">
+      <div id="hud-badges" class="hud-row"><span class="hud-icon badge-icon"></span><span id="hud-badge-count">0</span></div>
+      <div id="hud-relics" class="hud-row"><span class="hud-icon relic-icon"></span><span id="hud-relic-count">0</span></div>
+      <div id="hud-scrap" class="hud-row"><span class="hud-icon scrap-icon"></span><span id="hud-scrap-count">0</span></div>
+    </div>
+    <div id="hud-topright" class="hud-panel">
+      <div id="hud-level-name"></div>
+      <div id="hud-objective"></div>
+    </div>
+    <div id="hud-bars">
+      <div class="bar-track"><div id="hud-health-fill" class="bar-fill health-fill"></div></div>
+      <div class="bar-track"><div id="hud-energy-fill" class="bar-fill energy-fill"></div></div>
+    </div>
+    <div id="hud-message" class="hud-message hidden"></div>
+    <div id="hud-prompt" class="hud-prompt hidden"></div>
+    <div id="hud-crosshair"></div>
+  </div>
+
+  <div id="debug-overlay" class="hidden"></div>
+
+  <div id="pause-menu" class="menu-overlay hidden">
+    <div class="menu-box">
+      <h1>Paused</h1>
+      <div class="menu-section">
+        <label>Music <input id="opt-music" type="range" min="0" max="1" step="0.01" /></label>
+        <label>SFX <input id="opt-sfx" type="range" min="0" max="1" step="0.01" /></label>
+        <label>Camera Sensitivity <input id="opt-sens" type="range" min="0.2" max="3" step="0.05" /></label>
+        <label>Invert Y <input id="opt-invert" type="checkbox" /></label>
+      </div>
+      <div class="menu-buttons">
+        <button id="btn-resume">Resume</button>
+        <button id="btn-hub">Return to Hub Station</button>
+        <button id="btn-reset-save">Reset Save</button>
+      </div>
+      <div class="menu-hint">Esc to resume &middot; F1 debug overlay &middot; M mute</div>
+    </div>
+  </div>
+
+  <div id="mobile-controls" class="hidden">
+    <div id="touch-stick" class="touch-stick"><div id="touch-stick-knob" class="touch-stick-knob"></div></div>
+    <div id="touch-buttons">
+      <button id="touch-jump" class="touch-btn">Jump</button>
+      <button id="touch-dodge" class="touch-btn">Dodge</button>
+      <button id="touch-lariat" class="touch-btn">Lariat</button>
+      <button id="touch-fire" class="touch-btn">Fire</button>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
