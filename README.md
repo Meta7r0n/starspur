@@ -39,9 +39,12 @@ Also works unmodified on GitHub Pages (all paths are relative, case-correct).
 | Mute | M | — |
 | Debug overlay | F1 | — |
 
-Debug overlay (F1) cheats: **T** teleport to last checkpoint, **I** toggle
-invulnerability, **L** refill health/energy (session-only — never written to
-the save file, per spec).
+Debug overlay (F1) cheats — all session-only, never written to the save
+file, per spec: **T** teleport to last checkpoint, **I** toggle
+invulnerability, **L** refill health/energy, **O** spawn a `TumbleUnit` near
+the player (test range only), **P** defeat every enemy within 15 units
+(test range only), **G** grant a test Bounty Badge, **U** force-unlock every
+hub door.
 
 ## Project status
 
@@ -125,6 +128,27 @@ the save file, per spec).
     area; debug cheats `O` (spawn a `TumbleUnit` near the player) and `P`
     (defeat every living enemy within 15 units) are wired and, like the
     other debug cheats, never touch persisted save data.
+- **Milestone 6 — Hub and Progression.** `src/world/Hub.js` builds Last
+  Chance Station: a circular landing pad (spawn point), facade buildings for
+  the saloon/repair shop/jailhouse/observatory (exteriors only — see gap
+  list), two dialogue NPCs, a bounty board, a training-grounds archway into
+  the test range, three progression-gated doors, a perimeter wall with a
+  boot-slam/grapple-reachable secret ledge, and its own sky palette/fog.
+  Doors read live badge/relic totals from `SaveManager` against the
+  requirements in `GameConfig.hub.doors`, visually flip from red (locked) to
+  green (unlocked), and persist the unlock the moment it happens. A new
+  `CollisionWorld.proximityZones` registry (walk up, press E) is genuinely
+  separate from the lariat's aimed `interactables` — doors, NPCs, the bounty
+  board, and the archway all use it. `Game.js` gained real level-transition
+  plumbing: `_enterHub()` / `_enterTestRange()` fully dispose the outgoing
+  context (new `disposeObject3D()` util walks the scene graph disposing
+  geometries/materials/textures, not just detaching meshes) before building
+  the next one, so nothing leaks or double-registers into the shared
+  `CollisionWorld` across a transition. The pause menu's "Return to Hub
+  Station" button is wired for real. Two new debug cheats complete the
+  spec's list: `G` grants a session-only test badge, `U` force-unlocks every
+  door for testing — both route through the same `debugSessionOnly` guard
+  the existing cheats use, so they never touch the real save.
 - Supporting systems: `AudioEngine`/`SFX` (Web Audio synthesis for jump,
   land, footstep, dodge, boot slam, lariat, ricochet, damage, pickups,
   doors, checkpoints — no sample files), `ParticleSystem` (custom
@@ -133,8 +157,9 @@ the save file, per spec).
   recovery), `QualitySettings` (desktop/mobile presets + dynamic
   resolution/quality stepping from a rolling frame-time average), full debug
   overlay (F1: FPS, frame time, draw calls/tris, player state/velocity/
-  grounded/jump state, camera state, quality preset) with session-only debug
-  cheats that never touch the persisted save.
+  grounded/jump state, camera state, quality preset, hub door states, save
+  contents) with session-only debug cheats that never touch the persisted
+  save.
 
 ### Bugs found and fixed via actual testing (not just written, verified)
 
@@ -253,6 +278,34 @@ shots (it chases/patrols), which is expected shooter behavior, not a defect.
 Rewriting the test to re-aim at the enemy's current position before each shot
 (as a player naturally would) fixed it in 2-3 shots consistently.
 
+- Hub built with exactly 3 doors and 2 NPCs; spawns in `mode: 'hub'` with no
+  test range loaded.
+- Standing at a locked door and pressing E shows the exact requirement text
+  (`Locked. Needs 3 Bounty Badges and 1 Starspur Relics (you have 0/0)`);
+  the HUD prompt element is genuinely visible in-range and hidden out of
+  range.
+- NPC interaction shows the correct name-prefixed dialogue line.
+- Calling `SaveManager` directly (bypassing every debug cheat, simulating a
+  real future in-world pickup) writes badges/door-unlocks to
+  `localStorage` correctly - confirming the persistence plumbing itself
+  works, independent of the debug-cheat guard.
+- Debug `G` (grant badge) and `U` (force-unlock all doors) work and update
+  the hub's door visuals live; critically, after using them, only the door
+  that was unlocked *before* any debug cheat touched the session persisted
+  to `localStorage` on reload - the debug-cheat unlocks stayed session-only,
+  proving `debugSessionOnly` actually blocks persistence rather than just
+  existing as an unused flag.
+- Entering an unlocked door tears down the hub and builds the test range
+  (`hasHub: false` immediately after); the pause menu's "Return to Hub
+  Station" button tears the range back down and rebuilds the hub
+  (`hasRange: false` immediately after) - a real two-way transition, not a
+  visual toggle.
+- Every other test suite (movement, camera, combat, enemies, enemy-count
+  stress test, UI/save) re-run unmodified in behavior (only updated to
+  explicitly enter the test range first, since the game now boots into the
+  hub) and stayed 100% green - the hub/level-transition work introduced
+  zero regressions.
+
 ### Not yet implemented (honest gap list)
 
 This is a large, multi-week-scope brief. What exists above is a genuinely
@@ -264,13 +317,23 @@ built:
   Contract Clerk (holographic-barrier support unit) — the four simplest
   classes are done; these two are meaningfully more complex state machines
   and were left for when a real level needs them.
-- Last Chance Station hub, the three locked doors, NPC dialogue, level
-  launch/return flow.
 - All ten campaign levels, the three regional minibosses, and the VEX-9
-  three-phase final battle.
-- Collectibles (Bounty Badges / Starspur Relics) and objective tracking —
-  the save schema and HUD counters exist and are wired, but nothing in the
-  world grants them yet.
+  three-phase final battle. Door One is wired to a real destination (the
+  test range, as an honest placeholder); Doors Two and Three have fully
+  working requirement/unlock logic but `destination: null` — interacting
+  with an unlocked one currently says so plainly ("This region is not built
+  yet") rather than pretending to go anywhere.
+- Collectibles (Bounty Badges / Starspur Relics) themselves — the save
+  schema, HUD counters, and door-requirement checks are all live and tested
+  against `SaveManager` directly, but nothing in the world grants them
+  through normal play yet (only the `G` debug cheat does, deliberately
+  session-only). No level currently places an actual pickup.
+- Hub building interiors — the saloon/repair shop/jailhouse/observatory are
+  exterior facades with a doorway silhouette, not enterable spaces. The hub
+  is walkable/explorable at the exterior/plaza level the brief describes,
+  but "explorable" doesn't yet extend indoors.
+- Bounty board is a static prop showing progress on interact (E), not a
+  continuously-updating in-world display.
 - Procedural music (SFX synthesis exists and is wired in; no music loop
   yet).
 - Mobile touch controls are implemented and bound but only verified by
@@ -291,17 +354,32 @@ collaborator/App write permissions before this branch can reach GitHub.
 
 ### Next task to resume on
 
-Start **Milestone 6 (Hub and Progression)**: build Last Chance Station (the
-compact hub world from the brief — landing area, saloon, repair shop,
-jailhouse, observatory, three locked doors), wire it to `SaveManager` (which
-already has the versioned schema, badge/relic/door-unlock methods, and
-migration chain from Milestone 1 — nothing new needed there), add NPC
-dialogue, and a level-launch/return flow. `TestRange` currently doubles as
-the only "level"; the hub should become the real entry point with
-`TestRange` accessible as a level launched from it (or kept as a standalone
-debug destination). Verify the same way every prior milestone was verified:
-automated Playwright runs against live engine state, not visual inspection
-alone.
+Start **Milestone 7 (Level-One Vertical Slice — Dustwake Basin)**: this is
+the first milestone that requires genuine campaign-level content rather than
+another system. Per the brief, build one real level at near-final quality
+before mass-producing the rest:
+
+- A data-driven level manifest (the brief sketches the shape - id, name,
+  region, spawnPoint, objectives, relic, enemyWaves, checkpoints, exits).
+  Nothing currently reads such a manifest; `TestRange`/`Hub` are both
+  hand-built classes. Introducing a real `LevelManager` that constructs a
+  level *from data* (even if Dustwake Basin is the only entry) is the
+  architectural piece this milestone should add, so levels 2-10 don't each
+  need a bespoke hand-built class later.
+- Three distinct Bounty Badge objectives (exploration, combat/rescue/
+  machinery, secret/timed/puzzle - not three badges at the end of one
+  linear path), one hidden Starspur Relic, multiple checkpoints, at least
+  three enemy types from the four already built, one lariat challenge, one
+  ricochet puzzle, a completion flow, and a return-to-hub path that actually
+  reflects progress (Door One's badge/relic count should move).
+- Reuse everything already proven: `CollisionWorld`, `PlayerController`,
+  `LariatSystem`/`RicochetSystem`, `EnemyBase` + the four enemy classes,
+  `Gate`/`Switch`/`PressurePlate`/`Crate`, `SaveManager.grantBadge`/
+  `grantRelic` (already implemented and tested against directly - just
+  nothing calls them from world content yet).
+- Verify the same way every prior milestone was verified: automated
+  Playwright runs against live engine state (position, save contents,
+  objective flags), not visual inspection alone.
 
 ## Architecture
 
@@ -312,19 +390,29 @@ alone.
 /src/main.js          boots Game
 /src/core/            GameEngine (renderer/scene/camera/fixed-step loop), InputManager,
                        QualitySettings, DebugOverlay, ParticleSystem, Game (composition root)
-/src/player/           PlayerController (movement state machine), OrbitCamera,
-                       PlayerModel (procedural rig), PlayerAnimator
-/src/world/            CollisionWorld (box/ramp/platform collision), TestRange, Sky
+/src/player/           PlayerController (movement state machine incl. GRAPPLING),
+                       OrbitCamera, PlayerModel (procedural rig), PlayerAnimator
+/src/world/            CollisionWorld (box/ramp/platform collision + damageable/
+                       interactable/proximityZone/bootSlamTarget registries),
+                       TestRange, Hub (Last Chance Station), Interactables
+                       (Gate/Switch/PressurePlate/Crate/PracticeDummy), Sky
+/src/entities/         EnemyBase (shared AI state machine) + TumbleUnit,
+                       SpurWalker, ClaimJumper, LanternEye, EnemyManager
+/src/combat/           LariatSystem, RicochetSystem
 /src/audio/            AudioEngine (Web Audio synth core), SFX
 /src/data/             GameConfig (all story/naming strings), SaveManager
 /src/ui/               UIManager (DOM wiring for loading/HUD/pause/debug)
-/src/utils/            MathUtils, ProceduralTextures (canvas-generated)
+/src/utils/            MathUtils, ProceduralTextures (canvas-generated), DisposeUtils
 ```
 
-Levels are meant to be data-driven (see `Level 1` example in the original
-brief); `TestRange` is currently hand-built as a proving ground and should
-be the template for the manifest-driven `LevelManager` once campaign
-production starts.
+Levels are meant to be data-driven (see the `Level 1` example in the
+original brief); `TestRange` and `Hub` are currently both hand-built classes
+(each owns its own `_build()`, props, and `dispose()`) rather than
+constructed from a manifest. `Game._enterHub()`/`_enterTestRange()` fully
+tear down and rebuild the `CollisionWorld` + scene content on every
+transition, so a manifest-driven `LevelManager` can slot in later without
+changing that contract. See "Next task to resume on" above - this is the
+concrete next step, planned for Milestone 7.
 
 All names (`STARSPUR`, `Ada Quill`, `VEX-9`, `Praxis Frontier Automation`,
 `Last Chance Station`, etc.) live in `src/data/GameConfig.js` and are not

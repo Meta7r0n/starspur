@@ -45,6 +45,27 @@ export class CollisionWorld {
     this.damageables = [];     // { position, radius, onHit(damage, source), tag }
     this.ricochetSurfaces = []; // static box colliders tagged as reflective
     this.bootSlamTargets = []; // { position, radius, onSlam(playerPos) }
+    this.proximityZones = [];  // { position, radius, prompt, onInteract() } - walk up + press E
+  }
+
+  addProximityZone(position, radius, prompt, onInteract) {
+    const z = { position, radius, prompt, onInteract };
+    this.proximityZones.push(z);
+    return z;
+  }
+
+  removeProximityZone(z) {
+    const i = this.proximityZones.indexOf(z);
+    if (i >= 0) this.proximityZones.splice(i, 1);
+  }
+
+  findNearestProximityZone(position) {
+    let best = null, bestDist = Infinity;
+    for (const z of this.proximityZones) {
+      const d = position.distanceTo(z.position);
+      if (d < z.radius && d < bestDist) { best = z; bestDist = d; }
+    }
+    return best;
   }
 
   addBootSlamTarget(position, radius, onSlam) {
@@ -143,6 +164,7 @@ export class CollisionWorld {
     this.damageables.length = 0;
     this.ricochetSurfaces.length = 0;
     this.bootSlamTargets.length = 0;
+    this.proximityZones.length = 0;
   }
 
   updatePlatforms(dt) {

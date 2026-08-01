@@ -6,6 +6,7 @@ import { TumbleUnit } from '../entities/TumbleUnit.js';
 import { SpurWalker } from '../entities/SpurWalker.js';
 import { ClaimJumper } from '../entities/ClaimJumper.js';
 import { LanternEye } from '../entities/LanternEye.js';
+import { disposeObject3D } from '../utils/DisposeUtils.js';
 
 function boxMesh(w, h, d, color, opts = {}) {
   const geo = new THREE.BoxGeometry(w, h, d);
@@ -253,7 +254,10 @@ export class TestRange {
   }
 
   dispose() {
+    this.enemyManager.clearAll();
+    disposeObject3D(this.group);
     this.scene.remove(this.group);
+    this.scene.fog = null;
     this.world.clear();
   }
 }

@@ -8,6 +8,7 @@ import { AudioEngine } from '../audio/AudioEngine.js';
 import { SFX } from '../audio/SFX.js';
 import { CollisionWorld } from '../world/CollisionWorld.js';
 import { TestRange } from '../world/TestRange.js';
+import { Hub } from '../world/Hub.js';
 import { ProceduralSky } from '../world/Sky.js';
 import { PlayerController, PlayerState } from '../player/PlayerController.js';
 import { OrbitCamera } from '../player/OrbitCamera.js';
@@ -36,6 +37,9 @@ export class Game {
     this.paused = false;
     this.debugMode = false;
     this.elapsed = 0;
+    this.mode = 'hub'; // 'hub' | 'level'
+    this.range = null;
+    this.hub = null;
 
     document.title = `${GameConfig.title} — ${GameConfig.subtitle}`;
 
@@ -55,9 +59,10 @@ export class Game {
     this.sparkParticles = new ParticleSystem(this.engine.scene, this.sparkTex, { maxParticles: 160, size: 0.35, color: 0xffd27a });
     await nextFrame();
 
-    this.ui.setLoadingProgress(0.65, 'Building movement test range…');
-    this.sky = new ProceduralSky(this.engine.scene, { topColor: '#3f6ea0', bottomColor: '#f0c988', starIntensity: 0 });
-    this.range = new TestRange(this.engine.scene, this.world, this.sfx, this.sparkParticles);
+    this.ui.setLoadingProgress(0.65, 'Building Last Chance Station…');
+    this.sky = new ProceduralSky(this.engine.scene, { topColor: '#6a8fc0', bottomColor: '#e8c37a', starIntensity: 0 });
+    this.hub = new Hub(this.engine.scene, this.world, this.sfx, this.save);
+    this._wireHubCallbacks();
     await nextFrame();
 
     this.ui.setLoadingProgress(0.85, 'Assembling the drifter…');
@@ -77,9 +82,9 @@ export class Game {
 
   _setupPlayer() {
     this.player = new PlayerController(this.world);
-    this.player.teleport(this.range.spawnPoint, Math.PI);
-    this.player.setCheckpoint(this.range.spawnPoint, Math.PI);
-    this.player.checkpointIndex = 0;
+    this.player.teleport(this.hub.spawnPoint, Math.PI);
+    this.player.setCheckpoint(this.hub.spawnPoint, Math.PI);
+    this.player.checkpointIndex = -1;
 
     this.model = buildPlayerModel();
     this.engine.scene.add(this.model.root);
@@ -107,6 +112,44 @@ export class Game {
     };
     this.player.onDamaged = () => { this.sfx.playerDamage(); this.orbitCam.addShake(0.4); };
     this.player.onRespawn = () => { this.ui.showMessage('Respawned at checkpoint'); };
+  }
+
+  _wireHubCallbacks() {
+    this.hub.onDialogue = (name, line) => this.ui.showMessage(`${name}: ${line}`, 4.5);
+    this.hub.onEnterTraining = () => this._enterTestRange();
+    this.hub.onEnterDoor = (cfg) => {
+      if (cfg.destination === 'test-range') this._enterTestRange();
+    };
+  }
+
+  _teardownCurrentLevel() {
+    if (this.range) { this.range.dispose(); this.range = null; }
+    if (this.hub) { this.hub.dispose(); this.hub = null; }
+  }
+
+  _enterTestRange() {
+    this._teardownCurrentLevel();
+    this.range = new TestRange(this.engine.scene, this.world, this.sfx, this.sparkParticles);
+    this.sky.setColors('#3f6ea0', '#f0c988');
+    this.mode = 'level';
+    this.player.teleport(this.range.spawnPoint, Math.PI);
+    this.player.setCheckpoint(this.range.spawnPoint, Math.PI);
+    this.player.checkpointIndex = 0;
+    this.ui.updateLevelInfo('Movement / Combat / Enemy Test Range', 'Esc → Return to Hub Station to go back');
+    this.ui.showMessage('Entered the Test Range', 2);
+  }
+
+  _enterHub() {
+    this._teardownCurrentLevel();
+    this.hub = new Hub(this.engine.scene, this.world, this.sfx, this.save);
+    this._wireHubCallbacks();
+    this.sky.setColors('#6a8fc0', '#e8c37a');
+    this.mode = 'hub';
+    this.player.teleport(this.hub.spawnPoint, Math.PI);
+    this.player.setCheckpoint(this.hub.spawnPoint, Math.PI);
+    this.player.checkpointIndex = -1;
+    this.ui.updateLevelInfo(GameConfig.story.hub, '');
+    this.ui.showMessage(`Welcome to ${GameConfig.story.hub}`, 2);
   }
 
   _onStart() {
@@ -140,9 +183,8 @@ export class Game {
 
   _handleDebugKeys(code) {
     if (code === 'KeyT') {
-      const cp = this.range.checkpoints[this.player.checkpointIndex] || this.range.checkpoints[0];
-      this.player.teleport(cp.position.clone().add(new THREE.Vector3(0, 0.5, 0)), this.player.facingYaw);
-      console.log('[DEBUG] Teleported to checkpoint', cp.id);
+      this.player.teleport(this.player.lastCheckpoint.clone().add(new THREE.Vector3(0, 0.5, 0)), this.player.lastCheckpointYaw);
+      console.log('[DEBUG] Teleported to last checkpoint.');
     }
     if (code === 'KeyI') {
       this.player.debugInvulnerable = !this.player.debugInvulnerable;
@@ -154,25 +196,45 @@ export class Game {
       this.player.energy = this.player.maxEnergy;
       console.log('[DEBUG] Granted test resources (session-only, not saved).');
     }
-    if (code === 'KeyO') {
+    if (code === 'KeyO' && this.range) {
       const ahead = this.player.position.clone();
       ahead.x += Math.sin(this.player.facingYaw) * 3;
       ahead.z += Math.cos(this.player.facingYaw) * 3;
       this.range.enemyManager.add(new TumbleUnit(this.world, this.engine.scene, [ahead.clone(), ahead.clone().add(new THREE.Vector3(3, 0, 0))]));
       console.log('[DEBUG] Spawned a TumbleUnit near the player (session-only).');
     }
-    if (code === 'KeyP') {
+    if (code === 'KeyP' && this.range) {
       let cleared = 0;
       for (const e of this.range.enemyManager.enemies) {
         if (e.alive && e.position.distanceTo(this.player.position) < 15) { e.defeat(); cleared++; }
       }
       console.log(`[DEBUG] Cleared ${cleared} nearby enemies.`);
     }
+    if (code === 'KeyG') {
+      this.save.debugSessionOnly = true;
+      const levelId = this.mode === 'level' ? 'test-range' : 'hub';
+      const badgeId = `debug-badge-${Date.now()}`;
+      this.save.grantBadge(levelId, badgeId);
+      if (this.hub) this.hub.refreshDoorVisuals();
+      this.ui.updateCollectibles({ badges: this.save.totalBadges(), relics: this.save.totalRelics() });
+      console.log('[DEBUG] Granted a test Bounty Badge (session-only, not saved). Total:', this.save.totalBadges());
+    }
+    if (code === 'KeyU') {
+      this.save.debugSessionOnly = true;
+      for (const d of GameConfig.hub.doors) this.save.unlockDoor(d.id);
+      if (this.hub) this.hub.refreshDoorVisuals();
+      console.log('[DEBUG] Force-unlocked all hub doors (session-only, not saved).');
+    }
   }
 
   _bindPauseMenu() {
     const el = this.ui.el;
     document.getElementById('btn-resume').addEventListener('click', () => this.togglePause(false));
+    document.getElementById('btn-hub').addEventListener('click', () => {
+      this.togglePause(false);
+      if (this.mode !== 'hub') this._enterHub();
+      else this.ui.showMessage('Already at the hub', 1.5);
+    });
     document.getElementById('btn-reset-save').addEventListener('click', () => {
       if (confirm('Reset all save data? This cannot be undone.')) {
         this.save.reset();
@@ -226,6 +288,7 @@ export class Game {
       this._frameBootSlamPressed = this.input.justPressed('bootSlam');
       this._frameLariatPressed = this.input.justPressed('lariat');
       this._frameSidearmPressed = this.input.justPressed('sidearm');
+      this._frameInteractPressed = this.input.justPressed('interact');
     });
 
     this.engine.onFixedUpdate((dt) => {
@@ -240,28 +303,43 @@ export class Game {
       };
       const lariatPressed = this._frameLariatPressed;
       const sidearmPressed = this._frameSidearmPressed;
+      const interactPressed = this._frameInteractPressed;
       this._frameJumpPressed = false;
       this._frameDodgePressed = false;
       this._frameBootSlamPressed = false;
       this._frameLariatPressed = false;
       this._frameSidearmPressed = false;
+      this._frameInteractPressed = false;
 
       this.player.fixedUpdate(dt, snapshot, this.cameraYaw);
       if (lariatPressed) this.lariat.fire();
       if (sidearmPressed) this.ricochet.fire();
       this.lariat.update(dt);
       this.ricochet.update(dt);
-      this.range.update(dt, this.elapsed, this.player);
+      if (this.range) this.range.update(dt, this.elapsed, this.player);
+      if (this.hub) this.hub.update(dt);
+
+      // Walk-up-and-press-E interactions (hub doors/NPCs/bounty board, and
+      // any future level content) - separate from the lariat's aimed cone.
+      const zone = this.world.findNearestProximityZone(this.player.position);
+      if (zone) {
+        if (zone.prompt) this.ui.showPrompt(zone.prompt);
+        if (interactPressed) zone.onInteract();
+      } else {
+        this.ui.hidePrompt();
+      }
 
       // Track nearest passed checkpoint for respawn + debug teleport.
-      for (let i = 0; i < this.range.checkpoints.length; i++) {
-        const cp = this.range.checkpoints[i];
-        if (this.player.position.distanceTo(cp.position) < 1.4) {
-          if (this.player.checkpointIndex !== i) {
-            this.player.checkpointIndex = i;
-            this.player.setCheckpoint(cp.position, this.player.facingYaw);
-            this.sfx.checkpoint();
-            this.ui.showMessage('Checkpoint reached', 1.4);
+      if (this.range) {
+        for (let i = 0; i < this.range.checkpoints.length; i++) {
+          const cp = this.range.checkpoints[i];
+          if (this.player.position.distanceTo(cp.position) < 1.4) {
+            if (this.player.checkpointIndex !== i) {
+              this.player.checkpointIndex = i;
+              this.player.setCheckpoint(cp.position, this.player.facingYaw);
+              this.sfx.checkpoint();
+              this.ui.showMessage('Checkpoint reached', 1.4);
+            }
           }
         }
       }
@@ -287,10 +365,11 @@ export class Game {
     if (!this.debugOverlay.visible) return;
     const info = this.engine.getDrawCallInfo();
     const p = this.player;
-    this.debugOverlay.render(() => [
+    const lines = [
       `STARSPUR debug (F1 to hide)`,
       `FPS: ${this.engine.fps.toFixed(0)}  frame: ${this.engine.lastFrameMs.toFixed(2)}ms  quality: ${this.engine.quality.name}`,
       `draw calls: ${info.calls}  tris: ${info.triangles}`,
+      `mode: ${this.mode}`,
       `--- player ---`,
       `state: ${p.state}  grounded: ${p.grounded}  onSlide: ${p.onSlideSurface}`,
       `pos: ${formatVec3(p.position)}`,
@@ -301,13 +380,29 @@ export class Game {
       `yaw: ${this.orbitCam.yaw.toFixed(2)} pitch: ${this.orbitCam.pitch.toFixed(2)} dist: ${this.orbitCam.currentDistance.toFixed(2)}`,
       `--- combat ---`,
       `lariat cooldown: ${this.lariat.cooldown.toFixed(2)}  ricochet cooldown: ${this.ricochet.cooldown.toFixed(2)}  bolts: ${this.ricochet.bolts.length}`,
-      `dummy hp: ${this.range.dummy.health}/${this.range.dummy.maxHealth}  gate open: ${this.range.gate.open}  switch: ${this.range.switch.activated}  crate alive: ${this.range.crate.alive}`,
-      `--- enemies (${this.range.enemyManager.count}) ---`,
-      ...this.range.enemyManager.debugLines(),
+    ];
+    if (this.range) {
+      lines.push(
+        `dummy hp: ${this.range.dummy.health}/${this.range.dummy.maxHealth}  gate open: ${this.range.gate.open}  switch: ${this.range.switch.activated}  crate alive: ${this.range.crate.alive}`,
+        `--- enemies (${this.range.enemyManager.count}) ---`,
+        ...this.range.enemyManager.debugLines(),
+      );
+    }
+    if (this.hub) {
+      lines.push(
+        `--- hub doors ---`,
+        ...this.hub.doors.map((d) => `  ${d.cfg.name}: ${d.state.unlocked ? 'UNLOCKED' : 'locked'} (needs ${d.cfg.badges}b/${d.cfg.relics}r)`),
+      );
+    }
+    lines.push(
+      `--- save ---`,
+      `badges: ${this.save.totalBadges()}  relics: ${this.save.totalRelics()}  doors: [${this.save.data.doorsUnlocked.join(',')}]  debugSession: ${this.save.debugSessionOnly}`,
       `--- debug cheats (F1 active) ---`,
       `T: teleport to checkpoint   I: toggle invulnerable (${p.debugInvulnerable})   L: refill (session only)`,
       `O: spawn enemy near player   P: clear enemies within 15u (session only)`,
-    ]);
+      `G: grant test badge   U: force-unlock all doors (session only)`,
+    );
+    this.debugOverlay.render(() => lines);
   }
 
   _bindTouchControls() {
