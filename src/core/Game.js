@@ -9,7 +9,9 @@ import { SFX } from '../audio/SFX.js';
 import { CollisionWorld } from '../world/CollisionWorld.js';
 import { TestRange } from '../world/TestRange.js';
 import { Hub } from '../world/Hub.js';
+import { DustwakeBasin } from '../world/DustwakeBasin.js';
 import { ProceduralSky } from '../world/Sky.js';
+import { MusicSystem } from '../audio/Music.js';
 import { PlayerController, PlayerState } from '../player/PlayerController.js';
 import { OrbitCamera } from '../player/OrbitCamera.js';
 import { buildPlayerModel } from '../player/PlayerModel.js';
@@ -40,6 +42,8 @@ export class Game {
     this.mode = 'hub'; // 'hub' | 'level'
     this.range = null;
     this.hub = null;
+    this.dustwakeBasin = null;
+    this.music = new MusicSystem(this.audio);
 
     document.title = `${GameConfig.title} — ${GameConfig.subtitle}`;
 
@@ -117,15 +121,22 @@ export class Game {
   _wireHubCallbacks() {
     this.hub.onDialogue = (name, line) => this.ui.showMessage(`${name}: ${line}`, 4.5);
     this.hub.onEnterTraining = () => this._enterTestRange();
+    this.hub.onEnterDustwakeBasin = () => this._enterDustwakeBasin();
     this.hub.onEnterDoor = (cfg) => {
       if (cfg.destination === 'test-range') this._enterTestRange();
+      else if (cfg.destination === 'dustwake-basin') this._enterDustwakeBasin();
     };
   }
 
   _teardownCurrentLevel() {
     if (this.range) { this.range.dispose(); this.range = null; }
     if (this.hub) { this.hub.dispose(); this.hub = null; }
+    if (this.dustwakeBasin) { this.dustwakeBasin.dispose(); this.dustwakeBasin = null; }
   }
+
+  // Whichever of {range, dustwakeBasin} is currently active - the two share
+  // an identical checkpoints[]/update(dt,elapsed,player)/dispose() shape.
+  _activeLevel() { return this.range || this.dustwakeBasin; }
 
   _enterTestRange() {
     this._teardownCurrentLevel();
@@ -137,6 +148,21 @@ export class Game {
     this.player.checkpointIndex = 0;
     this.ui.updateLevelInfo('Movement / Combat / Enemy Test Range', 'Esc → Return to Hub Station to go back');
     this.ui.showMessage('Entered the Test Range', 2);
+    this.music.stop();
+  }
+
+  _enterDustwakeBasin() {
+    this._teardownCurrentLevel();
+    this.dustwakeBasin = new DustwakeBasin(this.engine.scene, this.world, this.sfx, this.sparkParticles, this.save, this.ui);
+    this.dustwakeBasin.onReturnToHub = () => this._enterHub();
+    this.sky.setColors('#5f7fb0', '#e0a868');
+    this.mode = 'level';
+    this.player.teleport(this.dustwakeBasin.spawnPoint, Math.PI);
+    this.player.setCheckpoint(this.dustwakeBasin.spawnPoint, Math.PI);
+    this.player.checkpointIndex = 0;
+    this.ui.updateLevelInfo(this.dustwakeBasin.manifest.name, `${this.dustwakeBasin.manifest.objectives.length} objectives · 1 hidden relic`);
+    this.ui.showMessage(`Entered ${this.dustwakeBasin.manifest.name}`, 2.5);
+    this.music.start(this.dustwakeBasin.manifest.music);
   }
 
   _enterHub() {
@@ -150,6 +176,7 @@ export class Game {
     this.player.checkpointIndex = -1;
     this.ui.updateLevelInfo(GameConfig.story.hub, '');
     this.ui.showMessage(`Welcome to ${GameConfig.story.hub}`, 2);
+    this.music.stop();
   }
 
   _onStart() {
@@ -196,23 +223,24 @@ export class Game {
       this.player.energy = this.player.maxEnergy;
       console.log('[DEBUG] Granted test resources (session-only, not saved).');
     }
-    if (code === 'KeyO' && this.range) {
+    const enemyManager = this.range?.enemyManager || this.dustwakeBasin?.ranchEnemies || null;
+    if (code === 'KeyO' && enemyManager) {
       const ahead = this.player.position.clone();
       ahead.x += Math.sin(this.player.facingYaw) * 3;
       ahead.z += Math.cos(this.player.facingYaw) * 3;
-      this.range.enemyManager.add(new TumbleUnit(this.world, this.engine.scene, [ahead.clone(), ahead.clone().add(new THREE.Vector3(3, 0, 0))]));
+      enemyManager.add(new TumbleUnit(this.world, this.engine.scene, [ahead.clone(), ahead.clone().add(new THREE.Vector3(3, 0, 0))]));
       console.log('[DEBUG] Spawned a TumbleUnit near the player (session-only).');
     }
-    if (code === 'KeyP' && this.range) {
+    if (code === 'KeyP' && enemyManager) {
       let cleared = 0;
-      for (const e of this.range.enemyManager.enemies) {
+      for (const e of enemyManager.enemies) {
         if (e.alive && e.position.distanceTo(this.player.position) < 15) { e.defeat(); cleared++; }
       }
       console.log(`[DEBUG] Cleared ${cleared} nearby enemies.`);
     }
     if (code === 'KeyG') {
       this.save.debugSessionOnly = true;
-      const levelId = this.mode === 'level' ? 'test-range' : 'hub';
+      const levelId = this.dustwakeBasin ? 'dustwake-basin' : (this.range ? 'test-range' : 'hub');
       const badgeId = `debug-badge-${Date.now()}`;
       this.save.grantBadge(levelId, badgeId);
       if (this.hub) this.hub.refreshDoorVisuals();
@@ -317,6 +345,7 @@ export class Game {
       this.lariat.update(dt);
       this.ricochet.update(dt);
       if (this.range) this.range.update(dt, this.elapsed, this.player);
+      if (this.dustwakeBasin) this.dustwakeBasin.update(dt, this.elapsed, this.player);
       if (this.hub) this.hub.update(dt);
 
       // Walk-up-and-press-E interactions (hub doors/NPCs/bounty board, and
@@ -330,9 +359,10 @@ export class Game {
       }
 
       // Track nearest passed checkpoint for respawn + debug teleport.
-      if (this.range) {
-        for (let i = 0; i < this.range.checkpoints.length; i++) {
-          const cp = this.range.checkpoints[i];
+      const activeLevel = this._activeLevel();
+      if (activeLevel) {
+        for (let i = 0; i < activeLevel.checkpoints.length; i++) {
+          const cp = activeLevel.checkpoints[i];
           if (this.player.position.distanceTo(cp.position) < 1.4) {
             if (this.player.checkpointIndex !== i) {
               this.player.checkpointIndex = i;
@@ -392,6 +422,15 @@ export class Game {
       lines.push(
         `--- hub doors ---`,
         ...this.hub.doors.map((d) => `  ${d.cfg.name}: ${d.state.unlocked ? 'UNLOCKED' : 'locked'} (needs ${d.cfg.badges}b/${d.cfg.relics}r)`),
+      );
+    }
+    if (this.dustwakeBasin) {
+      const db = this.dustwakeBasin;
+      lines.push(
+        `--- dustwake basin objectives ---`,
+        ...db.manifest.objectives.map((o) => `  ${o.name}: ${db.badges.find((b) => b.badgeId === o.badgeId)?.collected ? 'DONE' : 'pending'}`),
+        `  relic (${db.manifest.relic.name}): ${db.relic?.collected ? 'DONE' : 'pending'}`,
+        `  ranch enemies remaining: ${db.ranchEnemies.enemies.filter((e) => e.alive).length}`,
       );
     }
     lines.push(

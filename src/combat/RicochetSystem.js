@@ -57,7 +57,27 @@ export class RicochetSystem {
     const cy = THREE.MathUtils.clamp(p.y, c.min.y, c.max.y);
     const cz = THREE.MathUtils.clamp(p.z, c.min.z, c.max.z);
     const n = new THREE.Vector3(p.x - cx, p.y - cy, p.z - cz);
-    if (n.lengthSq() < 1e-6) n.set(0, 1, 0); else n.normalize();
+    if (n.lengthSq() < 1e-6) {
+      // The bolt is fully inside the box this step (common for thick walls
+      // or oblique entry angles, where the per-step travel distance is less
+      // than the box's thickness) - the clamp-to-surface vector degenerates
+      // to zero because it's not touching any face yet. Falling back to a
+      // fixed (0,1,0) normal here was a real bug: for a level-traveling
+      // bolt (vy=0) that's a no-op reflection (v路N=0), so the bolt just
+      // silently passed through while burning bounce budget. Use the axis
+      // of *shallowest penetration from the box's bounds* instead - the
+      // same minimum-translation-vector approach CollisionWorld.
+      // resolveHorizontal() already uses for the equivalent "center inside
+      // the box" case.
+      const penX = Math.min(p.x - c.min.x, c.max.x - p.x);
+      const penY = Math.min(p.y - c.min.y, c.max.y - p.y);
+      const penZ = Math.min(p.z - c.min.z, c.max.z - p.z);
+      if (penX <= penY && penX <= penZ) n.set(p.x - c.min.x < c.max.x - p.x ? -1 : 1, 0, 0);
+      else if (penY <= penZ) n.set(0, p.y - c.min.y < c.max.y - p.y ? -1 : 1, 0);
+      else n.set(0, 0, p.z - c.min.z < c.max.z - p.z ? -1 : 1);
+    } else {
+      n.normalize();
+    }
     const vDotN = bolt.velocity.dot(n);
     bolt.velocity.addScaledVector(n, -2 * vDotN);
     bolt.position.addScaledVector(n, BOLT_RADIUS + 0.02);

@@ -72,8 +72,16 @@ export class Hub {
     this._addBountyBoard(new THREE.Vector3(0, 0, 3.5));
 
     // Training grounds entrance (archway -> TestRange)
-    this._addArchway(new THREE.Vector3(0, 0, -8), 'Training Grounds', () => {
+    this._addArchway(new THREE.Vector3(-6, 0, -8), 'Training Grounds', () => {
       if (this.onEnterTraining) this.onEnterTraining();
+    });
+
+    // Dustwake Basin entrance - the actual first campaign level, always
+    // open (no badge/relic requirement): the three numbered Doors gate
+    // *later* regions per the brief, but there has to be a way in before
+    // any badges exist to require. A twin archway next to Training Grounds.
+    this._addArchway(new THREE.Vector3(6, 0, -8), 'Dustwake Basin', () => {
+      if (this.onEnterDustwakeBasin) this.onEnterDustwakeBasin();
     });
 
     // Three major doors

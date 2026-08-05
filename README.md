@@ -149,6 +149,53 @@ hub door.
   spec's list: `G` grants a session-only test badge, `U` force-unlocks every
   door for testing — both route through the same `debugSessionOnly` guard
   the existing cheats use, so they never touch the real save.
+- **Milestone 7 — Level-One Vertical Slice (Dustwake Basin).** The first
+  real campaign level, `src/world/DustwakeBasin.js`, entered via a new
+  archway in the hub (`onEnterDustwakeBasin`, separate from the badge/relic-
+  gated Door One, since a brand-new player has to be able to reach *some*
+  level before earning anything to unlock one). Built to the brief's
+  checklist for a level, not just a bigger test range:
+  - A data-driven level manifest, `src/data/LevelManifests.js`
+    (`getLevelManifest('dustwake-basin')`) — id, name, region, objectives
+    (each with a type/name/description/badgeId), relic metadata, and a music
+    palette. World geometry is still hand-built per level (a deliberate
+    middle ground — see the gap list), but objective/badge/relic *data* is
+    no longer hardcoded inside the level class.
+  - Three distinct Bounty Badge objectives matching the brief's
+    exploration/combat/puzzle split, not three badges at the end of one
+    linear path: climb a rotating wind turbine via a 4-ledge platforming
+    sequence (exploration); clear a fenced ranch of 3 robots before its
+    badge is even visible (`badge.active` flips true only once the last
+    enemy is defeated — combat); bank a ricochet shot off a canyon wall to
+    trip a hidden switch and open a vault (puzzle).
+  - One hidden Starspur Relic, reached by grappling to a marked anchor
+    beside a stone arch, landing on a rock outcrop, and walking to it — the
+    real ability kit used for genuine traversal, not a teleport-in reward.
+  - `src/world/Collectibles.js` — `BadgePickup` (auto-pickup on overlap,
+    `reveal()` for hidden-until-objective-complete badges, calls
+    `SaveManager.grantBadge`) and `RelicPickup` (`grantRelic`, particle
+    burst) — the first world content to actually call the save-grant methods
+    Milestone 6 built and tested only in isolation.
+  - `src/world/LevelKit.js` — prop builders (`addWall`, `addCheckpointFlag`,
+    `addGrapplePost`, `addSign`, `buildingFacade`, `addArchway`) factored out
+    of `TestRange`/`Hub`'s parallel copies, so Dustwake Basin (and future
+    levels) reuse one implementation instead of a third hand-rolled one.
+  - `src/audio/Music.js` — a generative ambient score (detuned-oscillator
+    pad plus randomly-scheduled plucks/percussion from a per-level
+    scale/root-frequency palette), started on level entry and stopped on
+    exit — the brief's "no sample files, everything synthesized" rule
+    extended from SFX to music.
+  - `Game.js` gained `_enterDustwakeBasin()`/`_activeLevel()` following the
+    same teardown/build/checkpoint pattern `_enterTestRange()` established;
+    the debug overlay and cheats were generalized to work against whichever
+    level (test range or Dustwake Basin) is currently active instead of
+    assuming the test range.
+  - Verified end-to-end, not just piecewise: fully clearing all three
+    objectives and the relic in one Playwright run and then walking up to
+    Door One back in the hub shows it flip to `unlocked: true` and print
+    "Door One grinds open" — the brief's "return-to-hub path that actually
+    reflects progress" requirement, confirmed live rather than asserted
+    from reading the config.
 - Supporting systems: `AudioEngine`/`SFX` (Web Audio synthesis for jump,
   land, footstep, dodge, boot slam, lariat, ricochet, damage, pickups,
   doors, checkpoints — no sample files), `ParticleSystem` (custom
@@ -241,7 +288,66 @@ headless Chromium instance (Playwright), reading live engine state via
    single before/after snapshot (a leak that shows up on cycle 4 but not
    cycle 1 is still a leak).
 
-All six were caught by writing targeted Playwright scripts that poll
+7. **`RicochetSystem._reflect()`'s degenerate-normal fallback silently
+   no-opped some bounces.** When a fast bolt ends up fully inside a
+   reflective box in a single physics step (routine for a thick wall, or a
+   steep/oblique entry angle), the clamp-to-surface vector used to derive
+   the bounce normal degenerates to zero length. The fallback for that case
+   was a hardcoded `(0, 1, 0)` normal — a no-op for any horizontally-
+   traveling bolt (`v·n = 0`), so the bolt silently kept its original
+   velocity, incremented `bounces`, and eventually hit `MAX_BOUNCES` and
+   despawned with zero visible effect. Two different-looking symptoms both
+   traced back to this one bug: a thin wall at a steep angle produced an
+   apparent "pass-through," and a thickened wall (widened specifically to
+   fix the first symptom, which only made it worse) produced bolts that
+   vanished after silently bouncing three times in place. Caught by
+   monkey-patching `ricochet.update` to log every bolt's exact
+   position/velocity/bounce-count per physics step — coarser before/after
+   snapshots weren't fine-grained enough to see what was happening *inside*
+   the collision box. Fixed by computing the minimum-translation-vector
+   axis (the same approach `CollisionWorld.resolveHorizontal` already uses
+   for the analogous "center already inside the box" case) instead of the
+   broken fallback; re-verified with the same diagnostic showing a single
+   clean bounce with no y-drift.
+8. **The vault's "block direct shots" wall also blocked the intended bank
+   shot.** After fixing the reflection math above, the ricochet puzzle
+   still failed end-to-end: a traced bolt bounced correctly off the canyon
+   wall but then vanished a few steps later without reaching the switch.
+   Reproducing the exact same trajectory in isolation (position logged
+   every 80ms) showed the bolt disappearing right as its x crossed into the
+   blocking wall's x-range (13–19) at a z inside the wall's z-band — the
+   wall placed in front of the switch to stop a naive straight-line shot
+   was wide enough to also clip the diagonal bank-shot path, which crosses
+   that same z-band further west (x≈11–13) than a straight shot would.
+   Fixed by narrowing the wall's west edge from x=13 to x=14, past the
+   point where the diagonal has already bent north of the z-band; verified
+   by re-running the *full* `test_dustwake.js` sequence (not just the
+   isolated trace) and confirming `vaultGate.open` flips via the actual
+   bank shot rather than the direct-fire fallback check.
+9. **The relic's grapple anchor aimed correctly but the release flung the
+   player past the ledge it was meant to land on.** The lariat's cone-aim
+   check flattens the camera's forward vector to horizontal before
+   comparing it against the (unflattened) direction to the target, so
+   camera *pitch* turns out to be irrelevant to whether a grapple point is
+   found at all — the initial suspicion that this was a third inverted-
+   pitch bug (this session had already found two unrelated ones) was wrong,
+   disproven by logging the live dot-product value, which cleared the aim
+   threshold correctly regardless of pitch. The actual defect was
+   downstream: `_releaseGrapple`'s fixed momentum-boosted exit velocity
+   (pull speed × 1.15, mostly vertical for a near-overhead anchor) is tuned
+   for long swings across open space, and launched the player clean over
+   the narrow arch-top ledge it was aimed at, landing 13 units away on open
+   ground. A grid sweep of alternate anchor positions (logged via
+   Playwright, not guessed) showed the overshoot distance barely changed
+   regardless of anchor placement — it's dominated by the fixed release
+   speed, not anchor position — so retuning the anchor wasn't the fix.
+   Traced the actual post-release trajectory's apex (~7.0, 7.7, 14.9
+   in-world) and added a small rock outcrop collider there instead of
+   fighting the momentum, then moved the relic onto it; verified the player
+   now lands and stays grounded within pickup range, reachable via the real
+   grapple-swing route rather than a teleport stand-in.
+
+All nine were caught by writing targeted Playwright scripts that poll
 `window.__STARSPUR__`'s live state (position/velocity/state/camera) while
 driving real keyboard/mouse input against the running game — see the
 "Bugs found and fixed" list above; nothing here is asserted without having
@@ -337,6 +443,36 @@ Rewriting the test to re-aim at the enemy's current position before each shot
   explicitly enter the test range first, since the game now boots into the
   hub) and stayed 100% green - the hub/level-transition work introduced
   zero regressions.
+- Dustwake Basin builds with exactly 4 checkpoints and 3 badge objects, and
+  the level's generative music starts on entry.
+- The exploration badge (turbine top) auto-collects on overlap and persists
+  to `SaveManager`; the combat badge stays `active: false` until the ranch's
+  3 enemies are all defeated, then reveals and is collectible; the puzzle
+  badge is reachable only after the vault gate is actually open.
+- The ricochet puzzle's real solution works end-to-end: firing from the
+  marked spot at the traced bank angle bounces once off the canyon wall,
+  reaches the switch, and opens `vaultGate` (`open: true`) - not just the
+  direct-fire fallback used to isolate switch/gate wiring from puzzle-angle
+  tuning.
+- The hidden relic is reachable via its real intended route: firing the
+  lariat at the arch-side grapple point from the documented spot engages
+  `GRAPPLING`, and the player lands on the rock outcrop and auto-collects
+  the relic without any teleport assist.
+- Fully clearing all 3 badges + the relic in one run and returning to the
+  hub flips Door One to `unlocked: true` with the "Door One grinds open"
+  message - live proof the level's progress reaches the hub, not an
+  assumption from reading `GameConfig`.
+- Returning to the hub via the level's own archway tears down
+  `DustwakeBasin` and rebuilds `Hub` (`hasDB: false` immediately after), the
+  same verified two-way transition pattern Milestone 6 established.
+- Progress (badges + relic) survives a full page reload.
+- A dedicated repeated-transition leak check (hub ↔ Dustwake Basin, 4 round
+  trips) shows the hub-side scene graph, draw calls, geometry count, and
+  texture count are bit-for-bit identical to the pre-level baseline every
+  single time - the new level's much larger prop count (turbine, ranch
+  fence, vault, arch, settlement, wagon) introduces no additional leaks
+  beyond what Milestone 6's disposal fixes already cover.
+- Zero console errors across every Dustwake Basin test pass.
 
 ### Not yet implemented (honest gap list)
 
@@ -349,69 +485,70 @@ built:
   Contract Clerk (holographic-barrier support unit) — the four simplest
   classes are done; these two are meaningfully more complex state machines
   and were left for when a real level needs them.
-- All ten campaign levels, the three regional minibosses, and the VEX-9
-  three-phase final battle. Door One is wired to a real destination (the
-  test range, as an honest placeholder); Doors Two and Three have fully
-  working requirement/unlock logic but `destination: null` — interacting
-  with an unlocked one currently says so plainly ("This region is not built
-  yet") rather than pretending to go anywhere.
-- Collectibles (Bounty Badges / Starspur Relics) themselves — the save
-  schema, HUD counters, and door-requirement checks are all live and tested
-  against `SaveManager` directly, but nothing in the world grants them
-  through normal play yet (only the `G` debug cheat does, deliberately
-  session-only). No level currently places an actual pickup.
+- Nine more campaign levels, the three regional minibosses, and the VEX-9
+  three-phase final battle. Dustwake Basin (Milestone 7) is the one real,
+  finished level. Door One still points at the movement/combat test range
+  as its `destination` (an honest placeholder, unchanged from Milestone 6 —
+  Dustwake Basin has its own always-open hub archway rather than being
+  gated behind Door One, since a new player needs to be able to reach a
+  level before earning anything). Doors Two and Three have fully working
+  requirement/unlock logic but `destination: null` — interacting with an
+  unlocked one currently says so plainly ("This region is not built yet")
+  rather than pretending to go anywhere.
+- A data-driven `LevelManager` that constructs a level's *world geometry*
+  from data. Milestone 7 added a real manifest (`LevelManifests.js`) for
+  objective/badge/relic/music metadata, and `LevelKit.js` factored the
+  shared prop-building calls out of hand-built level classes — but the
+  geometry itself is still assembled by a bespoke class per level
+  (`DustwakeBasin.js`, following `TestRange.js`/`Hub.js`'s pattern), not
+  read from a level-shape data file. Nine more levels means this is worth
+  revisiting, but building one full level first (rather than guessing at a
+  data schema no real level had exercised yet) was the deliberate
+  Milestone 7 call.
 - Hub building interiors — the saloon/repair shop/jailhouse/observatory are
   exterior facades with a doorway silhouette, not enterable spaces. The hub
   is walkable/explorable at the exterior/plaza level the brief describes,
   but "explorable" doesn't yet extend indoors.
 - Bounty board is a static prop showing progress on interact (E), not a
   continuously-updating in-world display.
-- Procedural music (SFX synthesis exists and is wired in; no music loop
-  yet).
+- Only one level (Dustwake Basin) has a music palette; `MusicSystem` reads
+  it from the level manifest, so wiring up the other nine is just adding
+  data, not new code.
 - Mobile touch controls are implemented and bound but only verified by
   code review / viewport resize, not on a real touch device.
 - Gamepad input is fully implemented against the standard Gamepad API
   mapping but not yet verified with physical hardware (no gamepad available
   in this environment).
 
-### A note on pushing to GitHub
-
-This session's git credentials (both the raw git proxy and the GitHub App
-integration) got an explicit permission denial trying to push to this repo
-("Permission to meta7r0n/starspur.git denied to Meta7r0n" / "403 Resource
-not accessible by integration") — confirmed with direct proxy probes, not
-assumed. All work is committed locally on `claude/starspur-3d-platformer-
-o6j30x`; nothing is lost, but someone with repo admin access needs to check
-collaborator/App write permissions before this branch can reach GitHub.
-
 ### Next task to resume on
 
-Start **Milestone 7 (Level-One Vertical Slice — Dustwake Basin)**: this is
-the first milestone that requires genuine campaign-level content rather than
-another system. Per the brief, build one real level at near-final quality
-before mass-producing the rest:
+Start **Milestone 8**: the brief's remaining scope is 9 more campaign
+levels, 3 regional minibosses, and the VEX-9 final battle. Dustwake Basin
+(Milestone 7) is the proof-of-concept for the level-building pattern; the
+next milestone should either produce campaign level 2 following that same
+pattern, or (worth deciding deliberately, not by default) invest in the
+data-driven `LevelManager` noted in the gap list above before levels 2-10
+compound the cost of not having one. Concretely:
 
-- A data-driven level manifest (the brief sketches the shape - id, name,
-  region, spawnPoint, objectives, relic, enemyWaves, checkpoints, exits).
-  Nothing currently reads such a manifest; `TestRange`/`Hub` are both
-  hand-built classes. Introducing a real `LevelManager` that constructs a
-  level *from data* (even if Dustwake Basin is the only entry) is the
-  architectural piece this milestone should add, so levels 2-10 don't each
-  need a bespoke hand-built class later.
-- Three distinct Bounty Badge objectives (exploration, combat/rescue/
-  machinery, secret/timed/puzzle - not three badges at the end of one
-  linear path), one hidden Starspur Relic, multiple checkpoints, at least
-  three enemy types from the four already built, one lariat challenge, one
-  ricochet puzzle, a completion flow, and a return-to-hub path that actually
-  reflects progress (Door One's badge/relic count should move).
-- Reuse everything already proven: `CollisionWorld`, `PlayerController`,
-  `LariatSystem`/`RicochetSystem`, `EnemyBase` + the four enemy classes,
-  `Gate`/`Switch`/`PressurePlate`/`Crate`, `SaveManager.grantBadge`/
-  `grantRelic` (already implemented and tested against directly - just
-  nothing calls them from world content yet).
+- Reuse the now-proven Milestone 7 pattern: a `LevelManifests.js` entry for
+  objective/badge/relic/music data, a hand-built level class using
+  `LevelKit.js`'s shared prop builders, `BadgePickup`/`RelicPickup` for
+  collectibles, and a hub archway or gated door for entry.
+- Give the new level at least one enemy type not yet used in a real level
+  (`SpurWalker`, `ClaimJumper`, or `LanternEye` — Dustwake Basin's ranch
+  only used the base patrol/attack loop) and consider whether this is the
+  moment to build one of the two more elaborate enemy classes from the
+  brief (Coffin Frame, Contract Clerk) that were deliberately deferred
+  until a real level needed them.
+- Decide whether Door One should keep pointing at the test range or start
+  pointing at a second real campaign level once one exists — currently an
+  honest placeholder, per the gap list above.
 - Verify the same way every prior milestone was verified: automated
   Playwright runs against live engine state (position, save contents,
-  objective flags), not visual inspection alone.
+  objective flags, and — as Milestone 7's diagnostics kept demonstrating —
+  don't trust a single before/after snapshot or a first attempt at level
+  geometry; trace the actual trajectory/position data before concluding
+  something is broken or fixed), not visual inspection alone.
 
 ## Architecture
 
