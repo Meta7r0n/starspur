@@ -32,6 +32,12 @@ export class Gate {
 
   setOpen(v) { this.open = v; }
 
+  dispose() {
+    this.scene.remove(this.mesh);
+    this.mesh.geometry.dispose();
+    this.mesh.material.dispose();
+  }
+
   update(dt) {
     this.progress = damp(this.progress, this.open ? 1 : 0, 6, dt);
     const pos = this.closedPos.clone().lerp(this.openPos, this.progress);
@@ -50,7 +56,8 @@ export class Switch {
     this.activated = false;
     this.flashTimer = 0;
 
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.15, 8), flatMat(0x3a3a3a));
+    this.base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.15, 8), flatMat(0x3a3a3a));
+    const base = this.base;
     base.position.copy(position).y -= 0.5;
     scene.add(base);
     this.lever = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.5, 0.12), flatMat(color, { emissive: color, emissiveIntensity: 0.5 }));
@@ -74,11 +81,20 @@ export class Switch {
     this.lever.rotation.z = damp(this.lever.rotation.z, targetRot, 10, dt);
     if (this.flashTimer > 0) this.flashTimer -= dt;
   }
+
+  dispose() {
+    for (const mesh of [this.base, this.lever]) {
+      this.scene.remove(mesh);
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
+  }
 }
 
 // Boot-slam-only pressure plate.
 export class PressurePlate {
   constructor(scene, world, position, onSlam, { color = 0xff4d4d } = {}) {
+    this.scene = scene;
     this.mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 0.12, 8), flatMat(color, { emissive: color, emissiveIntensity: 0.25 }));
     this.mesh.position.copy(position);
     this.mesh.receiveShadow = true;
@@ -95,6 +111,12 @@ export class PressurePlate {
     if (this.pressTimer > 0) this.pressTimer -= dt;
     const targetY = this.baseY + (this.pressTimer > 0 ? -0.06 : 0);
     this.mesh.position.y = damp(this.mesh.position.y, targetY, 10, dt);
+  }
+
+  dispose() {
+    this.scene.remove(this.mesh);
+    this.mesh.geometry.dispose();
+    this.mesh.material.dispose();
   }
 }
 
@@ -123,13 +145,26 @@ export class Crate {
   break() {
     if (!this.alive) return;
     this.alive = false;
+    const pos = this.mesh.position.clone();
     this.scene.remove(this.mesh);
+    this.mesh.geometry.dispose();
+    this.mesh.material.dispose();
     const idx = this.world.staticColliders.indexOf(this.collider);
     if (idx >= 0) this.world.staticColliders.splice(idx, 1);
     this.world.removeDamageable(this.damageTarget);
     const si = this.world.bootSlamTargets.indexOf(this.slamTarget);
     if (si >= 0) this.world.bootSlamTargets.splice(si, 1);
-    if (this._onBreak) this._onBreak(this.mesh.position);
+    if (this._onBreak) this._onBreak(pos);
+  }
+
+  // Level teardown while the crate is still intact - same resource cleanup
+  // as break(), minus the break FX callback (nothing actually broke).
+  dispose() {
+    if (!this.alive) return;
+    this.alive = false;
+    this.scene.remove(this.mesh);
+    this.mesh.geometry.dispose();
+    this.mesh.material.dispose();
   }
 }
 
@@ -186,5 +221,11 @@ export class PracticeDummy {
         this.mesh.visible = true;
       }
     }
+  }
+
+  dispose() {
+    this.scene.remove(this.mesh);
+    this.mesh.geometry.dispose();
+    this.material.dispose();
   }
 }

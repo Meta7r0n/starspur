@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { EnemyBase, EnemyState } from './EnemyBase.js';
 import { damp } from '../utils/MathUtils.js';
+import { disposeObject3D } from '../utils/DisposeUtils.js';
 
 export const LanternEyeStats = {
   maxHealth: 18,
@@ -149,7 +150,14 @@ export class LanternEye extends EnemyBase {
   }
 
   dispose() {
+    // Bolts share one geometry/material instance (this._boltGeo/_boltMat) -
+    // dispose those once here rather than per-mesh via disposeObject3D,
+    // which would double-dispose the shared resources.
     for (const b of this.bolts) this.scene.remove(b.mesh);
+    this.bolts.length = 0;
+    disposeObject3D(this.group);
     this.scene.remove(this.group);
+    this._boltGeo.dispose();
+    this._boltMat.dispose();
   }
 }

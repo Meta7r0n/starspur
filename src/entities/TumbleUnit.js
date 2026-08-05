@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { EnemyBase, EnemyState } from './EnemyBase.js';
 import { damp } from '../utils/MathUtils.js';
+import { disposeObject3D } from '../utils/DisposeUtils.js';
 
 export const TumbleUnitStats = {
   maxHealth: 24,
@@ -114,5 +115,5 @@ export class TumbleUnit extends EnemyBase {
     this.body.material.emissiveIntensity = damp(this.body.material.emissiveIntensity, 0.4 + flashT * 1.2, 20, dt);
   }
 
-  dispose() { this.scene.remove(this.group); }
+  dispose() { disposeObject3D(this.group); this.scene.remove(this.group); }
 }

@@ -7,15 +7,7 @@ import { SpurWalker } from '../entities/SpurWalker.js';
 import { ClaimJumper } from '../entities/ClaimJumper.js';
 import { LanternEye } from '../entities/LanternEye.js';
 import { disposeObject3D } from '../utils/DisposeUtils.js';
-
-function boxMesh(w, h, d, color, opts = {}) {
-  const geo = new THREE.BoxGeometry(w, h, d);
-  const mat = new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.85, metalness: 0.05, ...opts });
-  const m = new THREE.Mesh(geo, mat);
-  m.castShadow = true;
-  m.receiveShadow = true;
-  return m;
-}
+import { boxMesh, addWall, addCheckpointFlag, addGrapplePost } from './LevelKit.js';
 
 // A dedicated, level-agnostic proving ground for the movement system:
 // flat ground, ramps (walkable + too-steep), stairs, moving platforms,
@@ -207,37 +199,15 @@ export class TestRange {
   }
 
   _wall(x, y, z, w, h, d, color = 0x6f6a5c) {
-    const m = boxMesh(w, h, d, color);
-    m.position.set(x, y + h / 2, z);
-    this.group.add(m);
-    this.world.addBox({ min: new THREE.Vector3(x - w / 2, y, z - d / 2), max: new THREE.Vector3(x + w / 2, y + h, z + d / 2), ground: false });
+    return addWall(this.group, this.world, x, y, z, w, h, d, color);
   }
 
   _addGrapplePost(pos) {
-    const post = new THREE.Group();
-    const pole = boxMesh(0.1, pos.y, 0.1, 0x2a2a2a, { metalness: 0.7, roughness: 0.35 });
-    pole.position.set(0, -pos.y / 2, 0);
-    post.add(pole);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.06, 6, 12), new THREE.MeshStandardMaterial({ color: 0xf4c430, emissive: 0xf4c430, emissiveIntensity: 0.9, flatShading: true }));
-    post.add(ring);
-    post.position.copy(pos);
-    this.group.add(post);
-    this.world.addGrapplePoint(pos, { tag: 'post' });
-    return post;
+    return addGrapplePost(this.group, this.world, pos, 'post');
   }
 
   _addCheckpoint(pos) {
-    const flag = new THREE.Group();
-    const pole = boxMesh(0.08, 2, 0.08, 0xdddddd, { metalness: 0.6, roughness: 0.3 });
-    pole.position.y = 1;
-    flag.add(pole);
-    const cloth = boxMesh(0.7, 0.45, 0.04, 0xf4c430, { emissive: 0x332600, emissiveIntensity: 0.3 });
-    cloth.position.set(0.4, 1.6, 0);
-    flag.add(cloth);
-    flag.position.copy(pos);
-    flag.position.y -= 0; // pole base sits at pos.y
-    this.group.add(flag);
-    this.checkpoints.push({ position: pos.clone(), mesh: flag, id: `cp-${this.checkpoints.length}` });
+    return addCheckpointFlag(this.group, this.checkpoints, pos);
   }
 
   update(dt, elapsed, player) {
@@ -255,6 +225,11 @@ export class TestRange {
 
   dispose() {
     this.enemyManager.clearAll();
+    // Gate/Switch/PressurePlate/Crate/PracticeDummy attach their meshes
+    // directly to the scene (not `this.group`), so they need their own
+    // dispose() calls - disposeObject3D(this.group) alone would miss them.
+    for (const p of this.props) p.dispose();
+    this.crate.dispose();
     disposeObject3D(this.group);
     this.scene.remove(this.group);
     this.scene.fog = null;

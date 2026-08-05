@@ -208,8 +208,40 @@ headless Chromium instance (Playwright), reading live engine state via
    for its intended duration. Fixed by giving it a separate `surfaceTimer`
    field, caught by a diagnostic script logging `state`/`burrowed` every
    frame around a lariat hit rather than assumed from the source.
+6. **Three separate GPU-resource leaks on every hub↔level transition**,
+   found while writing an automated leak check for the disposal system
+   Milestone 6 introduced (a bounding-box heuristic first "failed" for the
+   wrong reason - TestRange and Hub occupy overlapping world coordinates,
+   so it was counting legitimate geometry as suspicious; switched to
+   tracking `renderer.info.memory` and named-group lookups across repeated
+   transitions instead, which is what actually caught these):
+   - `Hub._build()`'s building facades (and `Interactables.js`'s `Gate`,
+     `Switch`, `PressurePlate`, `Crate`, `PracticeDummy`) attached their
+     meshes directly to `scene` instead of a level's own group, so
+     `dispose()` (which only tears down that group) never removed them —
+     confirmed via `scene.getObjectByName()` staying null after the fix and
+     `renderer.info.memory.geometries` going from climbing every transition
+     to bit-for-bit identical after 1 vs. 4 repeated round trips.
+   - All four enemy classes' `dispose()` only called `scene.remove()`,
+     never `geometry.dispose()`/`material.dispose()` — invisible (properly
+     removed from the render tree) but still resident in GPU memory
+     forever. Same `renderer.info.memory.geometries` growth pattern gave
+     it away once the first leak was fixed and the count kept climbing
+     anyway.
+   - Every level's shadow-casting `DirectionalLight` leaked its shadow-map
+     render-target texture: `disposeObject3D` only handled meshes/points/
+     lines, and lights aren't any of those, so `light.shadow.map` was never
+     freed. This one produced an exactly-reproducible `+2` textures per
+     hub↔level cycle (one light per level, forever) across 10 straight
+     cycles before the fix, and a flat `+0` across 10 cycles after it —
+     about as clean an isolated confirmation as a fix gets.
+   All three are now covered by `disposeObject3D` (extended to handle
+   lights) plus explicit `dispose()` methods added to every `Interactables`
+   class, verified by the same repeated-transition test rather than a
+   single before/after snapshot (a leak that shows up on cycle 4 but not
+   cycle 1 is still a leak).
 
-All five were caught by writing targeted Playwright scripts that poll
+All six were caught by writing targeted Playwright scripts that poll
 `window.__STARSPUR__`'s live state (position/velocity/state/camera) while
 driving real keyboard/mouse input against the running game — see the
 "Bugs found and fixed" list above; nothing here is asserted without having

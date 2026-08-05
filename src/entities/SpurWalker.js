@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { EnemyBase, EnemyState } from './EnemyBase.js';
 import { damp } from '../utils/MathUtils.js';
+import { disposeObject3D } from '../utils/DisposeUtils.js';
 
 export const SpurWalkerStats = {
   maxHealth: 40,
@@ -125,5 +126,5 @@ export class SpurWalker extends EnemyBase {
     this.chestLight.material.emissiveIntensity = damp(this.chestLight.material.emissiveIntensity, flashT * 1.4, 20, dt);
   }
 
-  dispose() { this.scene.remove(this.group); }
+  dispose() { disposeObject3D(this.group); this.scene.remove(this.group); }
 }

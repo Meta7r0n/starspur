@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { EnemyBase, EnemyState } from './EnemyBase.js';
 import { damp } from '../utils/MathUtils.js';
+import { disposeObject3D } from '../utils/DisposeUtils.js';
 
 export const ClaimJumperStats = {
   maxHealth: 20,
@@ -146,5 +147,5 @@ export class ClaimJumper extends EnemyBase {
     if (this.onDefeated) this.onDefeated(this.position.clone());
   }
 
-  dispose() { this.scene.remove(this.group); }
+  dispose() { disposeObject3D(this.group); this.scene.remove(this.group); }
 }

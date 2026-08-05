@@ -2,38 +2,14 @@ import * as THREE from 'three';
 import { makeMottleTexture, makeHazardStripeTexture } from '../utils/ProceduralTextures.js';
 import { disposeObject3D } from '../utils/DisposeUtils.js';
 import { GameConfig } from '../data/GameConfig.js';
+import { boxMesh, addSign, addGrapplePost, buildingFacade, addArchway } from './LevelKit.js';
 
-function boxMesh(w, h, d, color, opts = {}) {
-  const geo = new THREE.BoxGeometry(w, h, d);
-  const mat = new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.8, metalness: 0.1, ...opts });
-  const m = new THREE.Mesh(geo, mat);
-  m.castShadow = true;
-  m.receiveShadow = true;
-  return m;
-}
-
-function buildingFacade(scene, world, { position, size, color, roofColor, doorless = false }) {
-  const group = new THREE.Group();
-  group.position.copy(position);
-  scene.add(group);
-  const body = boxMesh(size.x, size.y, size.z, color);
-  body.position.y = size.y / 2;
-  group.add(body);
-  const roof = boxMesh(size.x + 0.4, 0.4, size.z + 0.4, roofColor, { roughness: 0.6 });
-  roof.position.y = size.y + 0.2;
-  group.add(roof);
-  if (!doorless) {
-    const doorway = boxMesh(1.1, 1.8, 0.3, 0x120e0a);
-    doorway.position.set(0, 0.9, size.z / 2 + 0.05);
-    group.add(doorway);
-  }
-  world.addBox({
-    min: new THREE.Vector3(position.x - size.x / 2, 0, position.z - size.z / 2),
-    max: new THREE.Vector3(position.x + size.x / 2, size.y, position.z + size.z / 2),
-    ground: false,
-  });
-  return group;
-}
+// Note: this used to be a local copy that attached buildings directly to
+// `scene` instead of a parent group - meaning Hub.dispose() (which only
+// tears down `this.group`) never actually removed them from the scene on a
+// hub<->level transition. The shared LevelKit.buildingFacade takes an
+// explicit parent group, which fixes that by construction; every call below
+// passes `this.group`.
 
 // The hub world: Last Chance Station. A compact, walkable frontier outpost
 // with building facades (exteriors only - no interiors in this prototype,
@@ -76,17 +52,17 @@ export class Hub {
     this.group.add(padRing);
 
     // Buildings around the landing pad.
-    buildingFacade(this.scene, this.world, { position: new THREE.Vector3(-12, 0, 2), size: new THREE.Vector3(7, 4.5, 6), color: 0x8a5a3a, roofColor: 0x4a3020 }); // saloon
-    buildingFacade(this.scene, this.world, { position: new THREE.Vector3(12, 0, 2), size: new THREE.Vector3(6, 3.6, 6), color: 0x6a6f78, roofColor: 0x33363b }); // repair shop
-    buildingFacade(this.scene, this.world, { position: new THREE.Vector3(-11, 0, -14), size: new THREE.Vector3(5.5, 3.2, 5), color: 0x50494a, roofColor: 0x1c1a1b }); // jailhouse
-    const obs = buildingFacade(this.scene, this.world, { position: new THREE.Vector3(11, 0, -14), size: new THREE.Vector3(5, 3.4, 5), color: 0x7f8a9c, roofColor: 0x2a3540, doorless: true }); // observatory
+    buildingFacade(this.scene, this.group, this.world, { position: new THREE.Vector3(-12, 0, 2), size: new THREE.Vector3(7, 4.5, 6), color: 0x8a5a3a, roofColor: 0x4a3020 }); // saloon
+    buildingFacade(this.scene, this.group, this.world, { position: new THREE.Vector3(12, 0, 2), size: new THREE.Vector3(6, 3.6, 6), color: 0x6a6f78, roofColor: 0x33363b }); // repair shop
+    buildingFacade(this.scene, this.group, this.world, { position: new THREE.Vector3(-11, 0, -14), size: new THREE.Vector3(5.5, 3.2, 5), color: 0x50494a, roofColor: 0x1c1a1b }); // jailhouse
+    const obs = buildingFacade(this.scene, this.group, this.world, { position: new THREE.Vector3(11, 0, -14), size: new THREE.Vector3(5, 3.4, 5), color: 0x7f8a9c, roofColor: 0x2a3540, doorless: true }); // observatory
     const dome = new THREE.Mesh(new THREE.SphereGeometry(3, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x4fe0e0, flatShading: true, transparent: true, opacity: 0.5, emissive: 0x0a3030, emissiveIntensity: 0.3 }));
     dome.position.set(11, 3.4, -14);
     this.group.add(dome);
 
-    this._addSign(new THREE.Vector3(-12, 0, 2 + 3.3), 'THE LAST CHANCE SALOON');
-    this._addSign(new THREE.Vector3(12, 0, 2 + 3.3), 'GAULT REPAIR + SALVAGE');
-    this._addSign(new THREE.Vector3(-11, 0, -14 + 2.8), 'STATION JAILHOUSE');
+    this._addSign(new THREE.Vector3(-12, 3.4, 2 + 3.3), 'THE LAST CHANCE SALOON');
+    this._addSign(new THREE.Vector3(12, 3.4, 2 + 3.3), 'GAULT REPAIR + SALVAGE');
+    this._addSign(new THREE.Vector3(-11, 3.4, -14 + 2.8), 'STATION JAILHOUSE');
 
     // NPCs
     this._addNpc(GameConfig.hub.npcs[0], new THREE.Vector3(-9, 0, 4.5));
@@ -116,7 +92,7 @@ export class Hub {
     secretLedge.position.set(16, 5.2, -18);
     this.group.add(secretLedge);
     this.world.addBox({ min: new THREE.Vector3(14.5, 4.95, -19.5), max: new THREE.Vector3(17.5, 5.45, -16.5) });
-    this.world.addGrapplePoint(new THREE.Vector3(16, 6.4, -18), { tag: 'hub-secret' });
+    addGrapplePost(this.group, this.world, new THREE.Vector3(16, 6.4, -18), 'hub-secret');
 
     const hemi = new THREE.HemisphereLight(0x9fc0e0, 0x4a3a28, 1.0);
     this.group.add(hemi);
@@ -153,16 +129,7 @@ export class Hub {
   }
 
   _addSign(position, text) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 256; canvas.height = 64;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#1a1510'; ctx.fillRect(0, 0, 256, 64);
-    ctx.fillStyle = '#f4c430'; ctx.font = 'bold 22px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(text, 128, 32);
-    const tex = new THREE.CanvasTexture(canvas);
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.8), new THREE.MeshBasicMaterial({ map: tex }));
-    sign.position.copy(position).setY(3.4);
-    this.group.add(sign);
+    return addSign(this.group, position, text);
   }
 
   _addNpc(cfg, position) {
@@ -204,20 +171,7 @@ export class Hub {
   }
 
   _addArchway(position, label, onEnter) {
-    const group = new THREE.Group();
-    group.position.copy(position);
-    this.group.add(group);
-    const legL = boxMesh(0.5, 3, 0.5, 0x555a60, { metalness: 0.5 });
-    legL.position.set(-1.6, 1.5, 0);
-    group.add(legL);
-    const legR = legL.clone();
-    legR.position.set(1.6, 1.5, 0);
-    group.add(legR);
-    const top = boxMesh(3.6, 0.5, 0.5, 0xf4c430, { emissive: 0x332600, emissiveIntensity: 0.4 });
-    top.position.set(0, 3.1, 0);
-    group.add(top);
-    this._addSign(position.clone().setY(0).add(new THREE.Vector3(0, 4, -0.3)), label.toUpperCase());
-    this.world.addProximityZone(position, 3, `Enter ${label} (E)`, onEnter);
+    return addArchway(this.group, this.world, position, label, onEnter);
   }
 
   _addDoor(cfg, position) {
