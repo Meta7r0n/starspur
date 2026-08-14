@@ -7,7 +7,7 @@ import { SpurWalker } from '../entities/SpurWalker.js';
 import { ClaimJumper } from '../entities/ClaimJumper.js';
 import { LanternEye } from '../entities/LanternEye.js';
 import { disposeObject3D } from '../utils/DisposeUtils.js';
-import { boxMesh, addWall, addCheckpointFlag, addGrapplePost } from './LevelKit.js';
+import { boxMesh, addWall, addCheckpointFlag, addGrapplePost, addOutdoorLighting } from './LevelKit.js';
 
 // A dedicated, level-agnostic proving ground for the movement system:
 // flat ground, ramps (walkable + too-steep), stairs, moving platforms,
@@ -143,7 +143,12 @@ export class TestRange {
     // ---- Combat testbed: practice dummy, ricochet wall, switch+gate, crate, pressure plate ----
     this.dummy = new PracticeDummy(this.scene, this.world, new THREE.Vector3(-20, 1.4, 4), { sfx: this.sfx, particles: this.sparkParticles });
 
-    const ricochetWall = boxMesh(0.6, 4, 8, 0x3a4a55, { metalness: 0.7, roughness: 0.25, emissive: 0x102028, emissiveIntensity: 0.3 });
+    // Lower metalness than a "true" mirror finish on purpose: at high
+    // metalness this surface's look comes almost entirely from specular
+    // reflection, and with only a cheap procedural env map (no real
+    // reflection probe) that reads as near-black regardless of scene
+    // lighting - readability over physical accuracy.
+    const ricochetWall = boxMesh(0.6, 4, 8, 0x3a4a55, { metalness: 0.35, roughness: 0.4, emissive: 0x1a3a45, emissiveIntensity: 0.55 });
     ricochetWall.position.set(-26, 2, 6);
     this.group.add(ricochetWall);
     this.world.addBox({ min: new THREE.Vector3(-26.3, 0, 2), max: new THREE.Vector3(-25.7, 4, 10), reflective: true, tag: 'ricochet-test-wall' });
@@ -179,23 +184,13 @@ export class TestRange {
     this._addCheckpoint(new THREE.Vector3(-20, 0.5, 4));
 
     // Lighting
-    const hemi = new THREE.HemisphereLight(0x8fb8d8, 0x3a2f22, 0.9);
-    this.group.add(hemi);
-    const sun = new THREE.DirectionalLight(0xfff2d8, 2.2);
-    sun.position.set(-20, 30, -10);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.left = -35;
-    sun.shadow.camera.right = 35;
-    sun.shadow.camera.top = 35;
-    sun.shadow.camera.bottom = -35;
-    sun.shadow.camera.near = 1;
-    sun.shadow.camera.far = 90;
-    sun.shadow.bias = -0.0015;
-    this.group.add(sun);
+    const { sun } = addOutdoorLighting(this.group, this.scene, {
+      hemiSky: 0x8fb8d8, hemiGround: 0x3a2f22,
+      sunColor: 0xfff2d8, sunPos: new THREE.Vector3(-20, 30, -10),
+      shadowBounds: 35, shadowFar: 90,
+      fogColor: 0xcfd8e8, fogNear: 40, fogFar: 160,
+    });
     this.sun = sun;
-
-    this.scene.fog = new THREE.Fog(0xcfd8e8, 40, 160);
   }
 
   _wall(x, y, z, w, h, d, color = 0x6f6a5c) {

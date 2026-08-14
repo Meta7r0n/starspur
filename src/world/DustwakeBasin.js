@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { makeMottleTexture, makeHazardStripeTexture } from '../utils/ProceduralTextures.js';
 import { disposeObject3D } from '../utils/DisposeUtils.js';
-import { boxMesh, addWall, addCheckpointFlag, addGrapplePost, addSign, buildingFacade, addArchway } from './LevelKit.js';
+import { boxMesh, addWall, addCheckpointFlag, addGrapplePost, addSign, buildingFacade, addArchway, addOutdoorLighting } from './LevelKit.js';
 import { Gate, Switch } from './Interactables.js';
 import { BadgePickup, RelicPickup } from './Collectibles.js';
 import { EnemyManager } from '../entities/EnemyManager.js';
@@ -72,18 +72,12 @@ export class DustwakeBasin {
       if (this.onReturnToHub) this.onReturnToHub();
     });
 
-    const hemi = new THREE.HemisphereLight(0xd8b878, 0x4a3420, 0.95);
-    this.group.add(hemi);
-    const sun = new THREE.DirectionalLight(0xffe8b0, 2.1);
-    sun.position.set(-24, 32, 10);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.left = -48; sun.shadow.camera.right = 48;
-    sun.shadow.camera.top = 45; sun.shadow.camera.bottom = -45;
-    sun.shadow.camera.near = 1; sun.shadow.camera.far = 100;
-    sun.shadow.bias = -0.0015;
-    this.group.add(sun);
-    this.scene.fog = new THREE.Fog(0xd9b57e, 35, 130);
+    addOutdoorLighting(this.group, this.scene, {
+      hemiSky: 0xd8b878, hemiGround: 0x4a3420,
+      sunColor: 0xffe8b0, sunPos: new THREE.Vector3(-24, 32, 10),
+      shadowBounds: 48, shadowFar: 100,
+      fogColor: 0xd9b57e, fogNear: 35, fogFar: 130,
+    });
   }
 
   _buildIntro() {
@@ -240,7 +234,9 @@ export class DustwakeBasin {
     // a steep-angle bolt register two bounces in the same physics step
     // (entering and immediately re-exiting the box), netting a canceled-out
     // reflection instead of one clean bounce. More margin avoids that.
-    const reflectiveWall = boxMesh(2, 4, 8, 0x3a4a55, { metalness: 0.7, roughness: 0.25, emissive: 0x102028, emissiveIntensity: 0.3 });
+    // Lower metalness than a "true" mirror finish on purpose - see the
+    // matching comment in TestRange.js's ricochet wall.
+    const reflectiveWall = boxMesh(2, 4, 8, 0x3a4a55, { metalness: 0.35, roughness: 0.4, emissive: 0x1a3a45, emissiveIntensity: 0.55 });
     reflectiveWall.position.set(7, 2, -24);
     this.group.add(reflectiveWall);
     this.world.addBox({ min: new THREE.Vector3(6, 0, -28), max: new THREE.Vector3(8, 4, -20), reflective: true, tag: 'vault-bank-wall' });

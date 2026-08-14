@@ -14,6 +14,45 @@ export function boxMesh(w, h, d, color, opts = {}) {
   return m;
 }
 
+// Standard outdoor 3-light rig: hemisphere ambient + a shadow-casting
+// directional "sun" (key light) + a softer, non-shadow-casting directional
+// "fill" from roughly the opposite side. Every level used to hand-roll its
+// own hemi+sun pair with no fill light; any face angled away from the sun
+// had only the hemisphere's ambient term to go on, which read as near-black
+// on walls/character surfaces facing away from it - a real readability
+// problem, not just an aesthetic one (see README critique notes). The fill
+// light is deliberately cheap (no shadow map) since it only needs to raise
+// the unlit-side floor, not add a second real shadow.
+export function addOutdoorLighting(group, scene, {
+  hemiSky, hemiGround, hemiIntensity = 3.2,
+  sunColor, sunIntensity = 2.3, sunPos,
+  fillColor = 0xa8c0d8, fillIntensity = 1.8, fillPos = null,
+  shadowBounds = 40, shadowFar = 100,
+  fogColor, fogNear = 35, fogFar = 130,
+} = {}) {
+  const hemi = new THREE.HemisphereLight(hemiSky, hemiGround, hemiIntensity);
+  group.add(hemi);
+
+  const sun = new THREE.DirectionalLight(sunColor, sunIntensity);
+  sun.position.copy(sunPos);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.left = -shadowBounds; sun.shadow.camera.right = shadowBounds;
+  sun.shadow.camera.top = shadowBounds; sun.shadow.camera.bottom = -shadowBounds;
+  sun.shadow.camera.near = 1; sun.shadow.camera.far = shadowFar;
+  sun.shadow.bias = -0.0015;
+  sun.shadow.normalBias = 0.02;
+  group.add(sun);
+
+  const fill = new THREE.DirectionalLight(fillColor, fillIntensity);
+  fill.position.copy(fillPos || new THREE.Vector3(-sunPos.x, Math.max(8, sunPos.y * 0.35), -sunPos.z));
+  group.add(fill);
+
+  if (fogColor !== undefined) scene.fog = new THREE.Fog(fogColor, fogNear, fogFar);
+
+  return { hemi, sun, fill };
+}
+
 export function addWall(group, world, x, y, z, w, h, d, color = 0x6f6a5c) {
   const m = boxMesh(w, h, d, color);
   m.position.set(x, y + h / 2, z);
@@ -74,7 +113,13 @@ export function buildingFacade(scene, group, world, { position, size, color, roo
   roof.position.y = size.y + 0.2;
   fGroup.add(roof);
   if (!doorless) {
-    const doorway = boxMesh(1.1, 1.8, 0.3, 0x120e0a);
+    // A dark doorway silhouette (no walkable interior yet - see README gap
+    // list) still needs a visible frame or it reads as a flat black hole
+    // punched in the wall rather than a recessed opening.
+    const frame = boxMesh(1.3, 2.0, 0.12, roofColor, { roughness: 0.7 });
+    frame.position.set(0, 1.0, size.z / 2 + 0.08);
+    fGroup.add(frame);
+    const doorway = boxMesh(1.1, 1.8, 0.24, 0x231a12, { roughness: 1 });
     doorway.position.set(0, 0.9, size.z / 2 + 0.05);
     fGroup.add(doorway);
   }

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { makeMottleTexture, makeHazardStripeTexture } from '../utils/ProceduralTextures.js';
 import { disposeObject3D } from '../utils/DisposeUtils.js';
 import { GameConfig } from '../data/GameConfig.js';
-import { boxMesh, addSign, addGrapplePost, buildingFacade, addArchway } from './LevelKit.js';
+import { boxMesh, addSign, addGrapplePost, buildingFacade, addArchway, addOutdoorLighting } from './LevelKit.js';
 
 // Note: this used to be a local copy that attached buildings directly to
 // `scene` instead of a parent group - meaning Hub.dispose() (which only
@@ -102,18 +102,12 @@ export class Hub {
     this.world.addBox({ min: new THREE.Vector3(14.5, 4.95, -19.5), max: new THREE.Vector3(17.5, 5.45, -16.5) });
     addGrapplePost(this.group, this.world, new THREE.Vector3(16, 6.4, -18), 'hub-secret');
 
-    const hemi = new THREE.HemisphereLight(0x9fc0e0, 0x4a3a28, 1.0);
-    this.group.add(hemi);
-    const sun = new THREE.DirectionalLight(0xfff0d0, 2.0);
-    sun.position.set(-18, 26, 12);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.left = -36; sun.shadow.camera.right = 36;
-    sun.shadow.camera.top = 36; sun.shadow.camera.bottom = -36;
-    sun.shadow.camera.near = 1; sun.shadow.camera.far = 80;
-    sun.shadow.bias = -0.0015;
-    this.group.add(sun);
-    this.scene.fog = new THREE.Fog(0xcbb98f, 30, 110);
+    addOutdoorLighting(this.group, this.scene, {
+      hemiSky: 0x9fc0e0, hemiGround: 0x4a3a28,
+      sunColor: 0xfff0d0, sunPos: new THREE.Vector3(-18, 26, 12),
+      shadowBounds: 36, shadowFar: 80,
+      fogColor: 0xcbb98f, fogNear: 30, fogFar: 110,
+    });
   }
 
   _wallRing() {

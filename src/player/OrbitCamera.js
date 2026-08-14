@@ -61,7 +61,11 @@ export class OrbitCamera {
 
     if (Math.abs(dx) > 0.001 || Math.abs(dy) > 0.001) {
       this.yaw -= dx * 0.0028;
-      this.pitch -= dy * 0.0028;
+      // Moving the mouse down (positive movementY) should tilt the look
+      // direction down, i.e. pitch should increase (forward.y = -sin(pitch)
+      // becomes more negative) for the non-inverted default. `-=` here was
+      // backwards - it made the camera look up when the mouse moved down.
+      this.pitch += dy * 0.0028;
       this._recentering = false;
     }
     this.pitch = clamp(this.pitch, MIN_PITCH, MAX_PITCH);

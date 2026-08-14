@@ -196,6 +196,48 @@ hub door.
     "Door One grinds open" — the brief's "return-to-hub path that actually
     reflects progress" requirement, confirmed live rather than asserted
     from reading the config.
+- **Visual & stability pass (post-Milestone 7).** Direct user feedback after
+  playtesting: the camera controls were backwards, and the world read as
+  flat, hard-to-parse shapes rather than distinct objects. Both addressed
+  and verified, not just reworded:
+  - **Camera pitch was inverted.** `OrbitCamera.update()` had the mouse-Y
+    sign backwards — moving the mouse down tilted the view *up*. Confirmed
+    with a synthetic pointer-lock event and a direct read of the resulting
+    pitch/forward-vector (not "felt right"), then fixed the sign.
+  - **Every surface not facing the sun was crushing to near-black.** All
+    three worlds used one hemisphere light plus one directional sun and
+    nothing else; anything angled away from that one sun had only a weak
+    ambient term left, which read on screen as solid black rather than "in
+    shadow" — confirmed by sampling actual rendered pixels (a hub pillar
+    measured rgb(7,8,9), i.e. *actually* black, not just dark). Added a
+    shared three-point rig, `LevelKit.addOutdoorLighting()` (hemisphere +
+    shadow-casting sun + a soft non-shadow-casting fill from the opposite
+    side), replacing three near-duplicate hand-rolled light setups with one;
+    re-sampling the same pillar afterward measured rgb(24,27,28), ~3.4×
+    brighter under the same sun. Also gave the flat-black "doorway
+    silhouette" facades an actual frame instead of a void, and boosted the
+    ricochet puzzle's reflective wall's emissive tint and lowered its
+    metalness (a 0.7-metalness surface with no environment map in the scene
+    reflects nothing and renders near-black regardless of direct light —
+    the single most important interactive surface in the level was also the
+    least visible thing in the room).
+  - **A follow-up environment-map fix was built, measured, and reverted.**
+    The physically "correct" answer to the reflective-wall problem is a
+    real environment map so metallic surfaces have something to reflect;
+    built one with `THREE.PMREMGenerator` and it fixed the wall visually —
+    but it also made `test_movement.js` start failing (deceleration and
+    ramp-climb assertions came up short of committed-baseline values, with
+    *identical* numbers across repeated runs, which is what a real
+    behavioral change under a fixed-timestep loop looks like, not flaky
+    variance). Root-caused via a same-page A/B against a fresh page load
+    rather than assumption: the env map's per-fragment IBL sampling cost
+    enough frame time on this environment's software renderer that the
+    fixed-timestep accumulator's step cap made simulated time fall behind
+    real time. Reverted the env map entirely (the metalness/emissive fix
+    above already solved the actual visible problem) and re-ran
+    `test_movement.js` — every value matched the committed baseline exactly.
+  - Full regression suite (11 Playwright test files) re-run clean after the
+    final state: zero failures, zero console errors.
 - Supporting systems: `AudioEngine`/`SFX` (Web Audio synthesis for jump,
   land, footstep, dodge, boot slam, lariat, ricochet, damage, pickups,
   doors, checkpoints — no sample files), `ParticleSystem` (custom
